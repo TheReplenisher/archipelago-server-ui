@@ -26,11 +26,11 @@ BACKUP_PIECES = "/api/backups/incoming/"
 
 def refusal(path: str, headers: Mapping[str, str]) -> tuple[int, str, str] | None:
     """(status, code, message) for a request whose body won't be read, or None."""
+    if "transfer-encoding" in headers:  # of no known size, whatever else it says
+        return 411, "length-required", "Send the size of the upload with it"
     length = headers.get("content-length")
     if length is None:
-        if "transfer-encoding" not in headers:
-            return None  # no body
-        return 411, "length-required", "Send the size of the upload with it"
+        return None  # no body
     limit = LARGER.get(path, DEFAULT)
     if path.startswith(BACKUP_PIECES):
         limit = MAX_CHUNK + MB

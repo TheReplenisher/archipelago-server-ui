@@ -151,8 +151,8 @@ def _check(session: Session, jobs: JobQueue, settings: Settings, upload: Upload)
         params = host_settings.validate_params(host_settings.load(session, settings))
         jobs.submit(session, "validate-yaml", params=params, inputs=inputs, attach=attach)
     except Exception as exc:
+        session.rollback()  # first: after a failed flush, even upload.id can't be read
         log.exception("submitting the check of upload %s failed", upload.id)
-        session.rollback()
         message = "The check couldn't be started; upload the file again"
         interrupt(settings, upload, "submit-failed", message)
         session.commit()
@@ -177,8 +177,8 @@ def finish_yaml(session: Session, job: Job, _job_dir: Path, *, settings: Setting
         _finish(session, upload, job, settings)
         session.commit()
     except Exception:
-        log.exception("finishing upload %s failed", upload.id)
         session.rollback()
+        log.exception("finishing upload %s failed", upload.id)
         interrupt(
             settings, upload, "store-failed", "The file couldn't be stored; see the server log"
         )

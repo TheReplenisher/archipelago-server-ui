@@ -263,7 +263,7 @@ export function CurrentGame({ onChanged }: { onChanged?: () => void }) {
           <Text fw={500}>Current game{game ? ` #${game.id}` : ''}</Text>
           {info && <Badge color={info.color}>{info.label}</Badge>}
         </Group>
-        {info && (
+        {info && !(server && server.state !== 'running') && (
           <Text size="sm" c="dimmed">
             {info.help}
           </Text>
@@ -279,7 +279,8 @@ export function CurrentGame({ onChanged }: { onChanged?: () => void }) {
         ) : (
           generations[0] && <LatestGeneration generation={generations[0]} />
         )}
-        {server?.state === 'running' && <ServerConsole />}
+        {/* Kept through a missed answer, so a half-typed line isn't lost. */}
+        {server && (server.state === 'running' || !server.reachable) && <ServerConsole />}
         {hasOutput && <PatchFiles key={generations[0]?.id} />}
         {hasOutput && <SpoilerLog key={`spoiler-${generations[0]?.id}`} />}
         {game?.state === 'generating' && (

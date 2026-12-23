@@ -9,7 +9,6 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
-    DateTime,
     ForeignKey,
     Integer,
     String,
@@ -18,7 +17,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from apsui.db import Base
+from apsui.db import Base, UTCDateTime
 
 
 class Job(Base):
@@ -31,8 +30,8 @@ class Job(Base):
     type: Mapped[str] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(16))
     """queued, running, ok, error or timeout."""
-    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    submitted_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     error_code: Mapped[str | None] = mapped_column(String(64))
     error_message: Mapped[str | None] = mapped_column(Text)
     result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
@@ -49,9 +48,9 @@ class Game(Base):
     state: Mapped[str] = mapped_column(String(16))
     is_current: Mapped[bool | None] = mapped_column(Boolean, unique=True)
     """True for the current game, NULL once archived: the unique constraint allows only one."""
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    archived_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     archived_from: Mapped[str | None] = mapped_column(String(16))
     """The state it was archived in; restore returns it there (Running comes back
     Generated)."""
@@ -88,13 +87,13 @@ class Upload(Base):
     """The latest check. A rename checks the file again with a new job."""
     uploaded_by: Mapped[str] = mapped_column(String(64), server_default="admin")
     """`admin`, or `player` from the Player tab (#33)."""
-    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    uploaded_at: Mapped[datetime] = mapped_column(UTCDateTime)
     uploaded_from: Mapped[str | None] = mapped_column(String(64))
     """A player's client address."""
     receipt_hash: Mapped[str | None] = mapped_column(String(64))
     """SHA-256 of the receipt a player got for it, which lets them see, rename or
     withdraw it (#33)."""
-    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
     slots: Mapped[list[Slot]] = relationship(
         back_populates="upload", cascade="all, delete-orphan", order_by="Slot.document"
@@ -150,13 +149,13 @@ class Apworld(Base):
     job_id: Mapped[str | None] = mapped_column(ForeignKey("jobs.id"))
     uploaded_by: Mapped[str] = mapped_column(String(64))
     """Only the admin uploads in Alpha 1."""
-    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    uploaded_at: Mapped[datetime] = mapped_column(UTCDateTime)
     uploaded_from: Mapped[str | None] = mapped_column(String(64))
     """A player's client address."""
     receipt_hash: Mapped[str | None] = mapped_column(String(64))
     """SHA-256 of the receipt a player got for it (#33)."""
-    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     """When it was approved or rejected."""
 
 
@@ -175,8 +174,8 @@ class WorldLock(Base):
     """The library apworld, or NULL for the official built-in world."""
     upload_id: Mapped[int] = mapped_column(ForeignKey("uploads.id"))
     """The YAML that set it."""
-    locked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    overridden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    locked_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    overridden_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     """When the admin last changed the version (#34)."""
     rechecked: Mapped[list[int] | None] = mapped_column(JSON)
     """The uploads that override sent back to the worker, by ID."""
@@ -194,8 +193,8 @@ class Generation(Base):
     job_id: Mapped[str | None] = mapped_column(ForeignKey("jobs.id"))
     status: Mapped[str] = mapped_column(String(16))
     """running, ok or failed."""
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     seed_name: Mapped[str | None] = mapped_column(String(64))
     output_file: Mapped[str | None] = mapped_column(String(255))
     """The output zip's name in game/output/."""
@@ -241,8 +240,8 @@ class Admin(Base):
     username: Mapped[str] = mapped_column(String(64), unique=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     """scrypt, with its parameters and salt: see apsui.admin_auth."""
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    password_changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    password_changed_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
 
 class AdminSession(Base):
@@ -253,8 +252,8 @@ class AdminSession(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     admin_id: Mapped[int] = mapped_column(ForeignKey("admins.id", ondelete="CASCADE"), index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
 
 class AuditEntry(Base):
@@ -263,7 +262,7 @@ class AuditEntry(Base):
     __tablename__ = "audit_log"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
     actor: Mapped[str | None] = mapped_column(String(64))
     """The admin's username; `shell` for apsui-admin; None for a failed login."""
     action: Mapped[str] = mapped_column(String(64), index=True)

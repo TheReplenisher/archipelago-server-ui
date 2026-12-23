@@ -33,7 +33,7 @@ UNITS=(apsui-server apsui-worker apsui-web)
 say() { printf '\n==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 uninstall=false purge=false
 while [ $# -gt 0 ]; do
@@ -98,8 +98,11 @@ row = sqlite3.connect(sys.argv[1]).execute("SELECT state FROM games WHERE is_cur
 print(row[0] if row else "none")' "$STATE/data/app.db" 2>/dev/null) \
             || echo "warning: can't tell whether a game is running; carrying on" >&2
     fi
-    if [ "$state" = running ] || [ "$state" = generating ]; then
-        die "the game is $state: stop the server (or let generation finish) from the admin page first"
+    if [ "$state" = running ]; then
+        die "the game is running: stop the server from the admin page first"
+    elif [ "$state" = generating ]; then
+        die "a game is generating: wait for it, or cancel it from the admin page. If it is stuck,
+       'install.sh --uninstall' and then a new install keeps your data and settles it"
     fi
 fi
 

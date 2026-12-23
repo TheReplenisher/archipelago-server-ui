@@ -32,6 +32,8 @@ notes. The health check, the page, the API, backups and the release tag all use 
 - **On `next`, each merge adds a last number:** `0.1.0-alpha.2.1`, then `.2`, `.3`, … A PR
   takes the next free number. If it needs changes after someone has tried it, the changed
   build takes the next number again, so no two different builds share one.
+- **A change to documentation only** keeps the number: the app is the same.
+- **Dependabot's PRs** need a number too: add a commit that takes the next one, then merge.
 - **A release ships exactly what was tested,** number included: if the build tested last was
   `0.1.0-alpha.2.7`, the tag is `v0.1.0-alpha.2.7`. The next cycle starts at
   `0.1.0-alpha.3.1`.
@@ -73,19 +75,21 @@ library, archives, settings and backups. Every PR says in **Saved data** what ch
 
 ## A release
 
-1. **Try the update, not only a fresh install:** take an install of the last release with games,
+1. Update the documents: the README's and DESIGN.md's status lines, `SECURITY.md`'s supported
+   version and `ROADMAP.md`.
+2. **Try the update, not only a fresh install:** take an install of the last release with games,
    uploads, archives and a backup in it, move it to `next` (`APSUI_IMAGE=…:next`, or
    `install.sh --ref next`), and check everything is still there. Use a checklist issue, like
    #114, for the rest.
-2. **Emulated arm64 run** (#60) of the image CI built for `next`'s head; see
+3. **Emulated arm64 run** (#60) of the image CI built for `next`'s head; see
    [CONTRIBUTING.md](../CONTRIBUTING.md).
-3. Update the README's status line, `SECURITY.md`'s supported version and `ROADMAP.md`.
 4. Open the release PR: `gh pr create --base main --head next --title "Release <version>"`.
    It lists every change since the last release and has one **Saved data** section for all of
    them.
 5. CI green → **merge commit**. Tag `v<version>` on it; CI refuses a tag that isn't the app's
-   version. Publish the GitHub release with the notes (a pre-release for alpha and beta).
-6. Bring `next` level: `git switch next && git merge --ff-only main && git push`.
+   version. Publish the GitHub release with the notes (a pre-release for alpha and beta), and
+   remind LXC users to download `install.sh` again before upgrading.
+6. Bring `next` level: `git switch next && git merge main && git push`.
 
 ## An urgent fix
 

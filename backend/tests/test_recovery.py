@@ -2,6 +2,7 @@
 once, and one lost while the web service was down settles when it starts again."""
 
 import shutil
+import sqlite3
 from collections.abc import Iterator
 from typing import Any
 
@@ -10,11 +11,13 @@ from apsui_worker.protocol import State
 from apworld_files import make_apworld
 from fastapi.testclient import TestClient
 from game_flow import accept_yaml, finish_with_zip
+from sqlalchemy import event, update
 from worker_sim import worker_finishes
 
 from apsui.config import Settings
 from apsui.jobs import JobQueue
 from apsui.main import create_app
+from apsui.models import Game
 
 YAML = {"file": ("a.yaml", b"name: Knight\ngame: APQuest\nAPQuest: {}\n")}
 
@@ -142,3 +145,88 @@ def test_a_job_that_finishes_at_once_finds_its_upload(
     monkeypatch.setattr(JobQueue, "submit", submit)
     client.post("/api/uploads/yaml", files=YAML)
     assert first(client, "/api/uploads")["status"] == "accepted"
+
+
+# ---- The database itself failing: a flush error leaves the session unusable until rollback
+
+
+def fail_on_job_insert(engine: Any) -> Any:
+    """Make storing a new job fail as a locked or full database does."""
+
+    def refuse(_c: Any, _cur: Any, statement: str, *_rest: Any) -> None:
+        if statement.startswith("INSERT INTO jobs"):
+            raise sqlite3.OperationalError("database is locked")
+
+    event.listen(engine, "before_cursor_execute", refuse)
+    return refuse
+
+
+@pytest.fixture
+def no_new_jobs(client: TestClient) -> Iterator[None]:
+    engine = client.app.state.engine  # type: ignore[attr-defined]
+    refuse = fail_on_job_insert(engine)
+    yield
+    event.remove(engine, "before_cursor_execute", refuse)
+
+
+@pytest.mark.usefixtures("no_new_jobs")
+def test_a_database_error_settles_an_upload_and_an_apworld_too(client: TestClient) -> None:
+    assert client.post("/api/uploads/yaml", files=YAML).status_code == 503
+    files = {"file": ("sample_game.apworld", make_apworld())}
+    assert client.post("/api/apworlds", files=files).status_code == 503
+    for path in ("/api/uploads", "/api/apworlds"):
+        found = first(client, path)
+        assert (found["status"], found["error_code"]) == ("rejected", "submit-failed"), path
+
+
+def test_a_database_error_returns_the_game_to_locked(client: TestClient) -> None:
+    accept_yaml(client, "Knight")
+    client.post("/api/game/lock")
+    engine = client.app.state.engine  # type: ignore[attr-defined]
+    refuse = fail_on_job_insert(engine)
+    assert client.post("/api/game/generate").status_code == 503
+    event.remove(engine, "before_cursor_execute", refuse)
+    assert client.get("/api/game").json()["state"] == "locked"
+    assert client.post("/api/game/generate").status_code == 202
+
+
+def test_a_result_that_cannot_be_recorded_is_tried_again(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client.post("/api/uploads/yaml", files=YAML)
+    jobs = queue(client)
+    real, calls = jobs.on_finished["validate-yaml"], []
+
+    def flaky(*args: Any, **kwargs: Any) -> None:
+        calls.append(1)
+        if len(calls) < 3:
+            raise sqlite3.OperationalError("database is locked")
+        real(*args, **kwargs)
+
+    jobs.on_finished["validate-yaml"] = flaky
+    doc = {"index": 0, "empty": False, "name": "Knight", "name_raw": "Knight", "games": ["APQuest"]}
+    worker_finishes(client, {"validate-yaml": {"error": None, "documents": [doc]}})
+    assert first(client, "/api/uploads")["status"] == "pending"
+    for _ in range(2):
+        with client.app.state.sessionmaker() as session:  # type: ignore[attr-defined]
+            jobs.collect(session)
+    assert first(client, "/api/uploads")["status"] == "accepted"
+    assert jobs.live_ids() == set()
+
+
+@pytest.mark.parametrize(("made", "state"), [(True, "generated"), (False, "locked")])
+def test_a_generating_game_without_a_run_is_settled_at_start(
+    client: TestClient, settings: Settings, made: bool, state: str
+) -> None:
+    """Alpha 1 recorded a finished run and the game's state one after the other."""
+    accept_yaml(client, "Knight")
+    client.post("/api/game/lock")
+    client.post("/api/game/generate")
+    finish_with_zip(client, ["Knight"])
+    if not made:
+        shutil.rmtree(settings.game_dir / "output")
+    with client.app.state.sessionmaker() as session:  # type: ignore[attr-defined]
+        session.execute(update(Game).values(state="generating"))
+        session.commit()
+    with TestClient(create_app(settings)) as again:
+        assert again.get("/api/game").json()["state"] == state

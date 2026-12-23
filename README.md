@@ -228,7 +228,8 @@ and **Restore** put one back, for example on a new install. Restoring replaces e
 but your admin password and the audit log, and makes a backup of the current state first.
 Stop the server before restoring.
 
-Make a backup before every upgrade.
+Make a backup before every upgrade. Alpha 1 has no Backups tab: stop it, and copy the
+stack's volumes (Compose) or `/var/lib/apsui` (LXC) instead.
 
 ## Upgrade
 
@@ -239,8 +240,16 @@ docker compose pull
 docker compose up -d
 ```
 
-In an LXC, run the install script again (`bash install.sh`, or `--ref <tag>`). It refuses
-while a game is running or generating, builds everything before stopping the services,
+In an LXC, **download the install script again**, then run it (`--ref <tag>` for a given
+version):
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/TheReplenisher/archipelago-server-ui/main/lxc/install.sh
+bash install.sh
+```
+
+An old copy of the script installs an old set of files: Alpha 1's, for one, leaves out the
+`apsui-admin` command. It refuses while a game is running or generating, builds everything before stopping the services,
 and puts the previous install back if the upgrade fails. `/var/lib/apsui` and
 `/etc/apsui/apsui.env` are kept.
 

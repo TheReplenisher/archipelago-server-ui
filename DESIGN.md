@@ -281,7 +281,8 @@ Open ──► Locked ──► Generating ──► Generated ──► Running
 
 **Nothing waits for ever:** an upload being checked, an apworld being tested and a generation
 all end when their worker job is collected. If the job can't be queued (a full disk), they are
-rejected or failed at once with `submit-failed`. If it was lost while the web service was down,
+rejected or failed at once with `submit-failed`. A game's state and its generation run are
+committed together, so neither is ever without the other. If it was lost while the web service was down,
 they are settled as `interrupted` when it starts (`apsui/recovery.py`); jobs still queued,
 running or waiting to be collected carry on.
 

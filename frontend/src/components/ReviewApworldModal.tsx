@@ -78,7 +78,9 @@ export function ReviewApworldModal({ apworld, onClose, onDone }: Props) {
               <Field label="Game">{detail.game}</Field>
               <Field label="World version">{detail.world_version ?? 'not given'}</Field>
               <Field label="Archipelago">
-                {detail.minimum_ap_version ?? 'any'} to {detail.maximum_ap_version ?? 'any'}
+                {detail.minimum_ap_version || detail.maximum_ap_version
+                  ? `${detail.minimum_ap_version ?? 'any'} to ${detail.maximum_ap_version ?? 'any'}`
+                  : 'any version'}
               </Field>
               <Field label="Authors">{detail.authors.join(', ') || 'not given'}</Field>
               <Field label="File">

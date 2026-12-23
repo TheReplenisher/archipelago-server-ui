@@ -148,6 +148,7 @@ describe('the current game', () => {
     })
     renderRoute('/admin')
     expect(await screen.findByText(/Start resumes the game from its save/)).toBeInTheDocument()
+    expect(screen.queryByText(/players can join/)).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Start server' }))
     expect(fetchMock).toHaveBeenCalledWith('/api/game/start', expect.anything())
   })
@@ -167,6 +168,57 @@ describe('the current game', () => {
     expect(await screen.findByText('The last generation was cancelled.')).toBeInTheDocument()
     expect(screen.queryByText('Generation failed')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Cancel generation' })).not.toBeInTheDocument()
+  })
+})
+
+describe('a missed or refused answer', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('keeps a half-typed console line when the server misses one answer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const status = { log_tail: [], port: 38281, multidata: null, exit_code: null }
+    let reachable = true
+    stubApi({
+      '/game': () => json(game('running', ['stop'])),
+      '/server': () => json({ ...status, reachable, state: reachable ? 'running' : null }),
+    })
+    renderRoute('/admin')
+    const line = await screen.findByLabelText('Console')
+    await userEvent.type(line, '/send Knight')
+    reachable = false
+    await act(() => vi.advanceTimersByTimeAsync(11_000))
+    expect(screen.getByText("The server service isn't answering.")).toBeInTheDocument()
+    expect(screen.getByLabelText('Console')).toHaveValue('/send Knight')
+  })
+
+  it('brings a logged-in player back when the server returns, also after a reload', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let up = false
+    const view = {
+      slot: { name: 'Knight', game: 'Hollow Knight', team: 0, slot: 1 },
+      live: true,
+      goal: false,
+      hint_points: 0,
+      checked: 0,
+      locations: 1,
+      received: [],
+      unreceived: [],
+      unreceived_rule: 'enabled',
+      unchecked: [],
+      hints: [],
+    }
+    stubApi({
+      '/player/game': () => json({ state: 'running', uploads_open: false, taken_names: [] }),
+      '/slot': () =>
+        up
+          ? json(view)
+          : json({ detail: { code: 'server-stopped', message: 'The server is stopped' } }, 503),
+    })
+    renderRoute('/player')
+    expect(await screen.findByText(/picks up again as soon as/)).toBeInTheDocument()
+    up = true
+    await act(() => vi.advanceTimersByTimeAsync(4000))
+    expect(await screen.findByRole('heading', { name: 'Knight' })).toBeInTheDocument()
   })
 })
 

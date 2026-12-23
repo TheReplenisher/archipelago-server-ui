@@ -30,6 +30,7 @@ import {
 } from '../api/client'
 
 const POLL_MS = 1500
+const IDLE_MS = 15_000
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -101,15 +102,19 @@ export function BackupsPage() {
   const [restoring, setRestoring] = useState<Backup | null>(null)
   const [deleting, setDeleting] = useState<Backup | null>(null)
   const [progress, setProgress] = useState<number | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const making = list?.making ?? false
   const reload = usePolled(
     (signal) =>
       listBackups(signal)
-        .then(setList)
+        .then((found) => {
+          setList(found)
+          setLoadError(null)
+        })
         .catch((e: unknown) => {
-          if (!signal.aborted) setError(message(e))
+          if (!signal.aborted) setLoadError(message(e))
         }),
-    making ? POLL_MS : null,
+    making ? POLL_MS : IDLE_MS,
   )
 
   const act = async (action: () => Promise<unknown>, done?: string) => {
@@ -180,7 +185,8 @@ export function BackupsPage() {
       )}
       {notice && <Alert color="green">{notice}</Alert>}
       {error && <Alert color="red">{error}</Alert>}
-      {!list && !error && <Loader size="sm" />}
+      {loadError && <Alert color="red">{loadError}</Alert>}
+      {!list && !loadError && <Loader size="sm" />}
       {list && list.backups.length === 0 && <Text c="dimmed">No backups yet.</Text>}
       {list && list.backups.length > 0 && (
         <Table.ScrollContainer minWidth={640}>

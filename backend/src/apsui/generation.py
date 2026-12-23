@@ -42,6 +42,10 @@ class GenerationError(Exception):
         self.code, self.message, self.status = code, message, status
 
 
+class _Cancelled(Exception):
+    """The run was cancelled before its job was queued."""
+
+
 class GenerateOutput(BaseModel):
     """The generate job's output, parsed strictly: it is untrusted."""
 
@@ -73,15 +77,20 @@ def start(session: Session, jobs: JobQueue, settings: Settings) -> Generation:
         if lock.apworld is not None:
             inputs[f"{lock.apworld.module}.apworld"] = library_path(settings, lock.apworld)
 
+    # Added first, so apply() commits it with the new state: a game is never Generating
+    # without a run to finish or cancel.
+    generation = Generation(game_id=game.id, status="running", started_at=datetime.now(UTC))
+    session.add(generation)
     try:
         apply(session, game, Action.GENERATE)
     except TransitionError as exc:
+        session.rollback()
         raise GenerationError(exc.code, str(exc)) from exc
-    generation = Generation(game_id=game.id, status="running", started_at=datetime.now(UTC))
-    session.add(generation)
-    session.commit()
 
     def attach(job: Job) -> None:
+        session.refresh(generation)
+        if generation.status != "running":
+            raise _Cancelled
         generation.job_id = job.id
 
     try:
@@ -94,8 +103,11 @@ def start(session: Session, jobs: JobQueue, settings: Settings) -> Generation:
             attach=attach,
         )
     except Exception as exc:
-        log.exception("submitting generation for game %s failed", game.id)
         session.rollback()
+        session.refresh(generation)
+        if generation.status != "running":  # cancelled while its files were being copied
+            return generation
+        log.exception("submitting generation for game %s failed", game.id)
         message = "Generation couldn't be started"
         fail(session, game, generation, "submit-failed", message)
         raise GenerationError("submit-failed", message, 503) from exc
@@ -113,8 +125,16 @@ def cancel(session: Session, jobs: JobQueue) -> Generation:
     ).first()
     if game.state != GameState.GENERATING or generation is None:
         raise GenerationError("not-generating", "No generation is running")
-    if generation.job_id is None or jobs.cancel(session, generation.job_id):
+    if generation.job_id is not None and not jobs.cancel(session, generation.job_id):
+        return generation  # the worker stops it, and finish_generation() records it
+    session.refresh(generation)
+    session.refresh(game)
+    if generation.status == "running":  # else it has just finished by itself
+        queued = generation.job_id
         fail(session, game, generation, "cancelled", "Cancelled by the admin")
+        session.refresh(generation)
+        if generation.job_id is not None and generation.job_id != queued:
+            jobs.cancel(session, generation.job_id)  # start() queued it in the meantime
     return generation
 
 
@@ -131,8 +151,8 @@ def finish_generation(session: Session, job: Job, job_dir: Path, *, settings: Se
     try:
         _finish(session, game, generation, job, job_dir, settings)
     except Exception:
-        log.exception("finishing generation %s failed", generation.id)
         session.rollback()
+        log.exception("finishing generation %s failed", generation.id)
         fail(session, game, generation, "store-failed", "The output couldn't be stored")
 
 
@@ -183,18 +203,24 @@ def _finish(
     generation.status, generation.finished_at = "ok", datetime.now(UTC)
     generation.seed_name, generation.output_file = output.seed_name, output.zip
     generation.players = output.players
-    session.commit()
-    apply(session, game, Action.GENERATION_SUCCEEDED)
+    apply(session, game, Action.GENERATION_SUCCEEDED)  # commits both
 
 
 def fail(session: Session, game: Game, generation: Generation, code: str, message: str) -> None:
-    """Record a failed run and return the game to Locked."""
-    generation.status, generation.finished_at = "failed", datetime.now(UTC)
-    generation.error_code, generation.error_message = code, message
-    session.commit()
+    """Record a failed run and return the game to Locked, in one commit."""
+    blamed = generation.culprits
+
+    def record() -> None:
+        generation.status, generation.finished_at = "failed", datetime.now(UTC)
+        generation.error_code, generation.error_message = code, message
+        generation.culprits = blamed
+
+    record()
     try:
         apply(session, game, Action.GENERATION_FAILED)
     except TransitionError:
+        record()  # apply() may have rolled it back
+        session.commit()
         log.warning("game %s was not generating when generation %s failed", game.id, generation.id)
 
 

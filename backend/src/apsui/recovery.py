@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from apsui import apworlds, generation, uploads
 from apsui.config import Settings
 from apsui.jobs import JobQueue
+from apsui.lifecycle import Action, GameState, apply
 from apsui.models import Apworld, Game, Generation, Job, Upload
 
 log = logging.getLogger(__name__)
@@ -48,5 +49,17 @@ def recover(session: Session, jobs: JobQueue, settings: Settings) -> None:
             game = session.get_one(Game, run.game_id)
             generation.fail(session, game, run, CODE, "Interrupted by a restart; generate again")
             settled.append(f"generation {run.id}")
+
+    # A Generating game with no run under way: from a version that recorded the two apart.
+    stuck = select(Game).where(Game.state == GameState.GENERATING)
+    for game in list(session.scalars(stuck)):
+        runs = select(Generation).where(Generation.game_id == game.id)
+        latest = session.scalars(runs.order_by(Generation.id.desc())).first()
+        if latest is not None and latest.status == "running":
+            continue
+        output = latest.output_file if latest is not None and latest.status == "ok" else None
+        made = output is not None and (generation.output_dir(settings) / output).is_file()
+        apply(session, game, Action.GENERATION_SUCCEEDED if made else Action.GENERATION_FAILED)
+        settled.append(f"game {game.id}")
     if settled:
         log.warning("Settled after a restart: %s", ", ".join(settled))

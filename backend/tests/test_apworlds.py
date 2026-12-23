@@ -242,3 +242,36 @@ def test_an_archive_restores_after_its_apworld_left_the_library(
     assert client.post(f"/api/archives/{archived}/restore", json={}).status_code == 200
     assert [p.name for p in settings.library_dir.iterdir()]
     assert client.get("/api/worlds").json()[0]["apworld_id"] == apworld_id
+
+
+def test_a_restored_games_apworld_is_safe_under_a_newer_record(
+    client: TestClient, settings: Settings
+) -> None:
+    """The library keeps files by hash: removing a second record of the same file must not
+    take it from a game locked to the first."""
+    old = in_library(client)
+    accept_yaml(client, "Knight", game="Sample Game", apworld_ids=[old])
+    archived = client.get("/api/game").json()["id"]
+    client.post("/api/game/archive")
+    client.delete(f"/api/apworlds/{old}")
+    new = in_library(client)
+    client.post(f"/api/archives/{archived}/restore", json={})
+    assert client.delete(f"/api/apworlds/{new}").json()["detail"]["code"] == "in-use"
+    assert list(settings.library_dir.iterdir())
+
+
+def test_removing_an_apworld_spares_yamls_that_only_knew_of_it(client: TestClient) -> None:
+    """An upload lists every world locked at the time, also of games it doesn't use."""
+    removed = in_library(client)
+    other = {**MANIFEST, "game": "Other Game"}
+    kept = upload(client, make_apworld("other_game", manifest=other), "other_game.apworld")["id"]
+    worker_finishes(client, loaded() | {"games": ["Other Game"]})
+    assert client.post(f"/api/apworlds/{kept}/approve").status_code == 200
+    alice = accept_yaml(client, "Alice", game="Sample Game", apworld_ids=[removed])
+    bob = accept_yaml(client, "Bob", game="Other Game")
+    client.delete(f"/api/uploads/{alice}")
+    assert client.delete(f"/api/apworlds/{removed}").status_code == 200
+    changed = client.post("/api/worlds/Other Game/override", json={"apworld_id": kept})
+    assert changed.status_code == 202, changed.text
+    statuses = {u["id"]: u["status"] for u in client.get("/api/uploads").json()}
+    assert statuses[bob] == "pending"  # being checked again, not lost

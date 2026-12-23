@@ -147,8 +147,8 @@ def submit_apworld(
             attach=attach,
         )
     except Exception as exc:
+        session.rollback()  # first: after a failed flush, even apworld.id can't be read
         log.exception("submitting the import test of apworld %s failed", apworld.id)
-        session.rollback()
         message = "The import test couldn't be started; upload the file again"
         interrupt(settings, apworld, "submit-failed", message)
         session.commit()
@@ -167,8 +167,8 @@ def finish_apworld(session: Session, job: Job, _job_dir: Path, *, settings: Sett
         _finish(session, apworld, job, settings)
         session.commit()
     except Exception:
-        log.exception("finishing apworld %s failed", apworld.id)
         session.rollback()
+        log.exception("finishing apworld %s failed", apworld.id)
         interrupt(
             settings, apworld, "store-failed", "The file couldn't be stored; see the server log"
         )
@@ -268,17 +268,20 @@ def remove(session: Session, settings: Settings, apworld_id: int) -> Apworld:
 
 
 def _in_use(session: Session, apworld: Apworld) -> bool:
-    """The current game is locked to it, or one of its uploads is being checked with it."""
+    """The current game is locked to it, or one of its uploads is being checked with it.
+    Any record of the same file counts: the library keeps files by hash, and a restored game
+    can be locked to an earlier record of a file that was removed and uploaded again."""
     game = current_game(session)
+    same_file = set(session.scalars(select(Apworld.id).where(Apworld.sha256 == apworld.sha256)))
     locked = session.scalars(
-        select(WorldLock).where(WorldLock.game_id == game.id, WorldLock.apworld_id == apworld.id)
+        select(WorldLock).where(WorldLock.game_id == game.id, WorldLock.apworld_id.in_(same_file))
     ).first()
     waiting = session.scalars(
         select(Upload).where(
             Upload.game_id == game.id, Upload.status.in_(("pending", "needs-name"))
         )
     )
-    return locked is not None or any(apworld.id in (u.worlds or {}).values() for u in waiting)
+    return locked is not None or any(same_file & set((u.worlds or {}).values()) for u in waiting)
 
 
 def label(apworld: Apworld) -> str:

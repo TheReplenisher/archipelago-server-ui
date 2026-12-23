@@ -68,7 +68,7 @@ def run_job(
         while process.poll() is None:
             beat()  # a long generation must not look like a hung worker
             remaining = deadline - time.monotonic()
-            cancelled = (job_dir / CANCEL_FILE).exists()
+            cancelled = os.path.lexists(job_dir / CANCEL_FILE)
             if remaining <= 0 or cancelled:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait()

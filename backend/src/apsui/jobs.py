@@ -43,6 +43,8 @@ from apsui.models import Job
 log = logging.getLogger(__name__)
 
 FALLBACK_TIMEOUT = 300.0
+HANDLER_TRIES = 30
+"""How often a finished job is handed over again when that fails, one poll apart."""
 
 FinishedHandler = Callable[[Session, Job, Path], None]
 """Called with the finished job and its done/ directory, before the directory is deleted.
@@ -53,6 +55,7 @@ class JobQueue:
     def __init__(self, root: Path) -> None:
         self.dirs = JobDirs(root)
         self.on_finished: dict[str, FinishedHandler] = {}
+        self._failures: dict[str, int] = {}
 
     def ensure(self) -> None:
         """Create the folders and clear jobs half-assembled before a restart."""
@@ -119,13 +122,13 @@ class JobQueue:
         """Stop a job. True if it is gone already, its files deleted; False if the worker
         has it, and will finish it as `cancelled` (or as whatever it got to first)."""
         tmp = self.dirs.path(State.TMP, job_id)
-        try:
-            os.rename(self.dirs.path(State.QUEUE, job_id), tmp)
-        except FileNotFoundError:
-            with contextlib.suppress(FileNotFoundError):
-                (self.dirs.path(State.RUNNING, job_id) / CANCEL_FILE).touch()
-            if job_id in self.live_ids():
-                return False
+        for _ in range(3):  # it can move on between one look and the next
+            try:
+                os.rename(self.dirs.path(State.QUEUE, job_id), tmp)
+                break
+            except FileNotFoundError:
+                if self._ask_to_stop(job_id) or job_id in self.dirs.ids(State.DONE):
+                    return False
         shutil.rmtree(tmp, ignore_errors=True)
         job = session.get(Job, job_id)
         if job is not None:
@@ -133,6 +136,15 @@ class JobQueue:
             job.error_code, job.error_message = "cancelled", "Cancelled by the admin"
             session.commit()
         return True
+
+    def _ask_to_stop(self, job_id: str) -> bool:
+        """Leave the worker a cancel request, if it is running the job. The folder is open to
+        apworld code, so an existing entry is never followed or written to."""
+        running = self.dirs.path(State.RUNNING, job_id)
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
+        with contextlib.suppress(OSError):
+            os.close(os.open(running / CANCEL_FILE, flags, 0o660))
+        return running.is_dir()
 
     def collect(self, session: Session) -> list[Job]:
         """Record what the worker has started and finished. Returns the finished jobs."""
@@ -163,8 +175,13 @@ class JobQueue:
                     handler(session, job, job_dir)
                     session.commit()
                 except Exception:
+                    # The handlers settle their own failures, so this is the database.
                     session.rollback()
-                    log.exception("handling finished job %s (%s) failed", job_id, job.type)
+                    log.exception("handling finished job %s failed", job_id)
+                    self._failures[job_id] = self._failures.get(job_id, 0) + 1
+                    if self._failures[job_id] < HANDLER_TRIES:
+                        continue  # keep the files, and try again at the next poll
+            self._failures.pop(job_id, None)
             shutil.rmtree(job_dir, ignore_errors=True)
             finished.append(job)
         return finished

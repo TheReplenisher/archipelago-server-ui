@@ -40,3 +40,5 @@ def test_each_route_takes_what_it_needs() -> None:
     assert status("/api/backups/incoming/abc", 18 * MB) == 413
     assert status("/api/uploads/yaml", 600_000) is None
     assert refusal("/api/slot/logout", {}) is None  # no body at all
+    both = {"content-length": "5", "transfer-encoding": "chunked"}
+    assert (refusal("/api/slot/login", both) or (0,))[0] == 411

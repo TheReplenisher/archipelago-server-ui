@@ -388,6 +388,7 @@ function SlotSection() {
             setError(null)
             setScreen('login')
           } else if (e instanceof ApiError && e.status === 503) {
+            setLoggedIn(true) // the login is checked first: it is still good
             setError(null)
             setScreen('stopped')
           } else setError(e instanceof Error ? e.message : String(e))

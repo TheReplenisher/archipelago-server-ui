@@ -15,6 +15,7 @@
     "The admin and player pages keep themselves up to date.",
     "Fixed: uploads and generations that could stay stuck after a restart or a full disk.",
     "Fixed: a very long line of server output could freeze the game server.",
-    "Fixed: a normal Stop could be shown as a crash."
+    "Fixed: a normal Stop could be shown as a crash.",
+    "Fixed: times were shown in UTC instead of your own time zone."
   ]
 }
