@@ -29,6 +29,6 @@ async def request(
                 line = await reader.readline()
             finally:
                 writer.close()
-    except (OSError, TimeoutError) as exc:
+    except (OSError, TimeoutError, ValueError) as exc:  # ValueError: an overlong answer
         raise ControlError(f"can't reach the server supervisor: {exc}") from exc
     return decode(line)

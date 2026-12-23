@@ -46,6 +46,9 @@ Repo hygiene and security settings to finish before the repository is made publi
 - Players download their own patch files
 - Audit log of admin actions
 - Backup and restore
+- Cancel a generation; take an apworld out of the library; a running game starts
+  again by itself after a crash or a restart
+- What's new, and numbered builds on a staging branch ([docs/releasing.md](docs/releasing.md))
 
 ## Beta: the full hosting experience
 

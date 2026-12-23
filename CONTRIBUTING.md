@@ -70,8 +70,11 @@ error, and imports Archipelago inside the function. Sample inputs live in
 
 ## Pull requests
 
-1. Fork the repo and branch from `main` (`feat/…`, `fix/…`, `docs/…`).
-2. Keep PRs focused on one issue, and reference it (`Closes #12`).
+1. Fork the repo and branch from `next` (`feature/…`, `fix/…`, `docs/…`). `main` is the
+   released version: open your PR against **`next`**.
+2. Keep PRs focused on one issue, and reference it (`Closes #12`). In
+   `backend/src/apsui/whats_new.json`, take the next version number, and add a note if users
+   will notice the change ([docs/releasing.md](docs/releasing.md)).
 3. Make sure lint and tests pass. CI runs them on every PR, then builds the image for
    amd64 and arm64 and smoke-tests both.
 4. Workflows on PRs from first-time contributors need maintainer approval before they run.
@@ -89,22 +92,24 @@ YAMLs, or any secrets.
 
 ## Releases
 
-Semantic versioning with pre-release tags: `v0.1.0-alpha.1`, `v0.2.0-beta.1`, …
+How branches, version numbers and releases work: **[docs/releasing.md](docs/releasing.md)**.
+Semantic versioning with pre-release tags: `v0.1.0-alpha.1`, `v0.1.0-alpha.2.7`, …
 
 CI publishes `ghcr.io/thereplenisher/archipelago-server-ui` (amd64 + arm64):
 
 | Trigger | Tags |
 |---|---|
 | push to `main` | `edge`, `sha-<short sha>` |
+| push to `next` | `next`, `sha-<short sha>` |
 | tag `v1.2.3` | `1.2.3`, `latest`, `sha-<short sha>` |
 | pre-release tag `v0.1.0-alpha.1` | `0.1.0-alpha.1`, `sha-<short sha>` (never `latest`) |
 
 ### Before tagging a release
 
-1. **Version:** `version` in `backend/`, `worker/` and `server/pyproject.toml` (PEP 440,
-   e.g. `0.1.0a1`) and `frontend/package.json` (`0.1.0-alpha.1`); refresh the lock files.
-2. **Human test pass** on `main`, with a checklist issue like #102.
-3. **Emulated arm64 run** (#60) of the image CI built for `main`'s head, recorded on the
+The steps are in [docs/releasing.md](docs/releasing.md). Two of them in more detail:
+
+1. **Human test pass** on `next`, with a checklist issue like #102.
+2. **Emulated arm64 run** (#60) of the image CI built for `next`'s head, recorded on the
    release PR. Native arm64 CI runs the same tests; this one is the maintainer's own check.
 
    ```sh
@@ -116,5 +121,3 @@ CI publishes `ghcr.io/thereplenisher/archipelago-server-ui` (amd64 + arm64):
 
    It needs `qemu-user-static`. The compose test covers a 2-slot generation, the running
    server, a slot login, the console and the feed; it takes about 15 minutes emulated.
-4. **Tag** `vX.Y.Z[-pre]` on the merge commit, then publish a GitHub release (pre-release
-   for alpha and beta) with the notes.

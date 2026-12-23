@@ -1,16 +1,17 @@
 import asyncio
 import contextlib
-from typing import Annotated
+from typing import Annotated, Literal
 
 from apsui_server.protocol import ControlError
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from apsui import audit, feed, hosting
+from apsui import audit, feed, host_settings, hosting
 from apsui.config import Settings
 from apsui.db import get_session
-from apsui.server_control import request
+from apsui.keeper import DOWN
+from apsui.server_control import request as control_request
 
 router = APIRouter(tags=["server"])
 
@@ -26,6 +27,9 @@ class ServerStatus(BaseModel):
     exit_code: int | None = None
     log_tail: list[str] = []
     """MultiServer's last lines, when it crashed."""
+    resume: Literal["auto", "manual", "gave-up"] | None = None
+    """While the game is Running and the server is down: whether it is started again by
+    itself (apsui.keeper), or waits for Start."""
 
 
 def get_settings(req: Request) -> Settings:
@@ -34,14 +38,21 @@ def get_settings(req: Request) -> Settings:
 
 
 @router.get("/server")
-async def server_status(settings: Annotated[Settings, Depends(get_settings)]) -> ServerStatus:
+async def server_status(
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ServerStatus:
     """Whether the server service answers on the control socket, and what MultiServer is
     doing. Start and Stop are game actions (POST /api/game/start, /stop)."""
     try:
-        response = await request(settings.control_socket, {"op": "status"})
+        response = await control_request(settings.control_socket, {"op": "status"})
     except ControlError:
         return ServerStatus(reachable=False)
     fields = {k: v for k, v in response.items() if k in ServerStatus.model_fields}
+    if fields.get("state") in DOWN:
+        enabled = host_settings.load(session, settings).auto_resume
+        fields["resume"] = request.app.state.keeper.resume(enabled)
     return ServerStatus.model_validate(fields | {"reachable": bool(response.get("ok"))})
 
 

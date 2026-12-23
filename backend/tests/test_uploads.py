@@ -3,6 +3,7 @@ its results are written straight into done/ (the real job runs in docker/smoke-t
 
 import os
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -310,3 +311,12 @@ def test_a_storage_failure_rejects_instead_of_leaving_it_pending(
     assert (rejected["status"], rejected["error_code"]) == ("rejected", "store-failed")
     assert client.get("/api/slots").json() == []
     assert client.post("/api/game/lock").status_code == 200  # nothing left pending
+
+
+def test_times_say_they_are_utc(client: TestClient) -> None:
+    """Without a zone, the browser would show them as if they were its own local time."""
+    client.post("/api/uploads/yaml", files={"file": ("a.yaml", YAML)})
+    [upload] = client.get("/api/uploads").json()
+    uploaded = datetime.fromisoformat(upload["uploaded_at"])
+    assert uploaded.tzinfo is not None
+    assert abs(datetime.now(UTC) - uploaded) < timedelta(minutes=1)

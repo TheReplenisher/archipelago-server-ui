@@ -5,9 +5,10 @@ code. Anything that runs apworld code belongs in the worker or server service
 (DESIGN.md §2).
 """
 
-from importlib.metadata import PackageNotFoundError, version
+import json
+from pathlib import Path
 
-try:
-    __version__ = version("apsui")
-except PackageNotFoundError:  # running from a source tree that isn't installed
-    __version__ = "0.0.0"
+WHATS_NEW = json.loads((Path(__file__).parent / "whats_new.json").read_text(encoding="utf-8"))
+"""The version, its date and the notes for the people who use the app: docs/releasing.md."""
+
+__version__: str = WHATS_NEW["version"]

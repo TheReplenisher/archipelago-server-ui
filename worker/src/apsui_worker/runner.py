@@ -14,7 +14,7 @@ from pathlib import Path
 
 from apsui_worker.child import CHILD_RESULT_FILE
 from apsui_worker.protocol import (
-    HEARTBEAT_INTERVAL,
+    CANCEL_FILE,
     LOG_FILE,
     JobError,
     JobResult,
@@ -25,6 +25,8 @@ from apsui_worker.protocol import (
 )
 
 LOG_TAIL_BYTES = 64_000
+CHECK_INTERVAL = 1.0
+"""Seconds between heartbeats, and looks for a cancel request, while a job runs."""
 
 
 def run_job(
@@ -62,17 +64,18 @@ def run_job(
             start_new_session=True,  # its own process group, so a timeout kills everything
         )
         deadline = time.monotonic() + timeout
-        timed_out = False
+        timed_out = cancelled = False
         while process.poll() is None:
             beat()  # a long generation must not look like a hung worker
             remaining = deadline - time.monotonic()
-            if remaining <= 0:
+            cancelled = os.path.lexists(job_dir / CANCEL_FILE)
+            if remaining <= 0 or cancelled:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait()
-                timed_out = True
+                timed_out = not cancelled
                 break
             with contextlib.suppress(subprocess.TimeoutExpired):
-                process.wait(timeout=min(HEARTBEAT_INTERVAL, remaining))
+                process.wait(timeout=min(CHECK_INTERVAL, remaining))
 
     log_tail = _tail(job_dir / LOG_FILE)
     shutil.rmtree(home, ignore_errors=True)
@@ -88,6 +91,8 @@ def run_job(
             **kwargs,  # type: ignore[arg-type]
         )
 
+    if cancelled:
+        return result(status="error", error=JobError("cancelled", "Cancelled by the admin"))
     if timed_out:
         return result(
             status="timeout",

@@ -3,7 +3,6 @@ import {
   Badge,
   Button,
   Card,
-  FileButton,
   Group,
   MultiSelect,
   Stack,
@@ -12,7 +11,8 @@ import {
   Title,
 } from '@mantine/core'
 import { IconUpload } from '@tabler/icons-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
+import { usePolled } from '../hooks/usePolled'
 import {
   getPlayerLibrary,
   getPlayerUploads,
@@ -27,8 +27,11 @@ import {
   type PlayerUpload,
   type Receipt,
 } from '../api/client'
+import { FilePicker } from './FilePicker'
 
 const POLL_MS = 2000
+/** While nothing is being checked: the admin may approve an apworld, or lock a version. */
+const IDLE_MS = 15_000
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -74,7 +77,10 @@ function MyUpload({
     }
   }
 
-  const badge = statusBadge[upload.status] ?? { label: upload.status, color: 'gray' }
+  const badge =
+    upload.kind === 'apworld' && upload.status === 'removed'
+      ? { label: 'removed by the admin', color: 'gray' }
+      : (statusBadge[upload.status] ?? { label: upload.status, color: 'gray' })
   const waiting = upload.kind === 'apworld' && upload.status === 'pending'
   return (
     <Card withBorder padding="sm">
@@ -170,40 +176,37 @@ export function PlayerUploads({ game }: { game: PlayerGame }) {
   const [picked, setPicked] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [version, setVersion] = useState(0)
-  const reload = useCallback(() => setVersion((v) => v + 1), [])
 
-  useEffect(() => {
-    const controller = new AbortController()
-    if (game.uploads_open)
-      getPlayerLibrary(controller.signal)
-        .then(setLibrary)
-        .catch(() => undefined)
-    if (receipts.length)
-      getPlayerUploads(receipts)
-        .then((found) => {
-          if (!controller.signal.aborted) setMine(found)
-        })
-        .catch(() => undefined)
-    return () => controller.abort()
-  }, [receipts, version, game.uploads_open])
-
-  const checking = mine.some((u) => u.status === 'pending' || u.status === 'checking')
-  useEffect(() => {
-    if (!checking) return
-    const timer = setInterval(reload, POLL_MS)
-    return () => clearInterval(timer)
-  }, [checking, reload])
+  // `pending` is a YAML being checked, but an apworld waiting for the admin.
+  const checking = mine.some(
+    (u) => u.status === 'checking' || (u.kind === 'yaml' && u.status === 'pending'),
+  )
+  const reload = usePolled(
+    (signal) =>
+      Promise.all([
+        getPlayerLibrary(signal).then((found) => {
+          setLibrary(found)
+          // One taken out of the library can't stay picked.
+          setPicked((old) => old.filter((id) => found.apworlds.some((a) => String(a.id) === id)))
+        }),
+        receipts.length
+          ? getPlayerUploads(receipts).then((found) => {
+              if (!signal.aborted) setMine(found)
+            })
+          : undefined,
+      ]).catch(() => undefined),
+    checking ? POLL_MS : IDLE_MS,
+  )
 
   const upload = async (send: () => Promise<{ receipt: string; upload: PlayerUpload }>) => {
     setBusy(true)
     setError(null)
     try {
       const { receipt, upload } = await send()
-      const next = [...receipts, { kind: upload.kind, id: upload.id, receipt }]
-      saveReceipts(next)
-      setReceipts(next)
+      setReceipts(saveReceipts([...receipts, { kind: upload.kind, id: upload.id, receipt }]))
+      setMine((old) => [...old, upload]) // shown at once, then kept current
       setPicked([])
+      reload()
     } catch (e) {
       setError(message(e))
     } finally {
@@ -213,8 +216,9 @@ export function PlayerUploads({ game }: { game: PlayerGame }) {
 
   const receiptFor = (u: PlayerUpload) =>
     receipts.find((r) => r.kind === u.kind && r.id === u.id) as Receipt
+  const uploads = mine.filter(receiptFor)
   // This game's YAMLs, and any apworld still waiting or recent.
-  const shown = mine
+  const shown = uploads
     .filter((u) => u.kind === 'apworld' || u.current_game)
     .sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at))
   if (!game.uploads_open && shown.length === 0) return null
@@ -262,10 +266,8 @@ export function PlayerUploads({ game }: { game: PlayerGame }) {
               />
             )}
             <Group>
-              <FileButton
-                onChange={(file) =>
-                  file && upload(() => playerUploadYaml(file, picked.map(Number)))
-                }
+              <FilePicker
+                onPick={([file]) => upload(() => playerUploadYaml(file, picked.map(Number)))}
                 accept=".yaml,.yml,text/yaml"
               >
                 {(props) => (
@@ -273,9 +275,9 @@ export function PlayerUploads({ game }: { game: PlayerGame }) {
                     Upload YAML
                   </Button>
                 )}
-              </FileButton>
-              <FileButton
-                onChange={(file) => file && upload(() => playerUploadApworld(file))}
+              </FilePicker>
+              <FilePicker
+                onPick={([file]) => upload(() => playerUploadApworld(file))}
                 accept=".apworld"
               >
                 {(props) => (
@@ -283,7 +285,7 @@ export function PlayerUploads({ game }: { game: PlayerGame }) {
                     Upload an apworld
                   </Button>
                 )}
-              </FileButton>
+              </FilePicker>
             </Group>
             <Text size="xs" c="dimmed">
               Playing a game that isn't built into Archipelago? Upload its .apworld first.{' '}

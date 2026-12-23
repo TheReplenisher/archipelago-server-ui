@@ -278,7 +278,7 @@ describe('uploads', () => {
     vi.stubGlobal('fetch', fetchMock)
     const { container } = renderRoute('/admin')
 
-    await screen.findByRole('button', { name: 'Upload YAML' })
+    await screen.findByRole('button', { name: 'Upload YAMLs' })
     const input = container.querySelector('input[type="file"]') as HTMLInputElement
     await userEvent.upload(input, new File(['name: Quester'], 'me.yaml', { type: 'text/yaml' }))
 

@@ -44,6 +44,7 @@ def settings(tmp_path: Path, static_dir: Path) -> Settings:
         control_socket=tmp_path / "no-supervisor.sock",
         # TestClient's host name. Like any name that isn't local-only, it must be listed.
         allowed_hosts=["testserver"],
+        keeper_interval=3600,  # tests check by hand
     )
 
 

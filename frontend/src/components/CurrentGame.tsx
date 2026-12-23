@@ -1,7 +1,8 @@
 import { Alert, Badge, Button, Card, Code, Divider, Group, Modal, Stack, Text } from '@mantine/core'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   archiveGame,
+  cancelGeneration,
   getGame,
   getServer,
   listGenerations,
@@ -13,6 +14,7 @@ import {
   type Generation,
   type ServerStatus,
 } from '../api/client'
+import { usePolled } from '../hooks/usePolled'
 import { ServerConsole } from './ServerConsole'
 import { PatchFiles } from './PatchFiles'
 import { SpoilerLog } from './SpoilerLog'
@@ -43,6 +45,14 @@ const actionLabels: Record<GameAction, string> = {
   stop: 'Stop server',
 }
 
+/** What happens next to a server that is down. */
+function resumeText(server: ServerStatus): string {
+  if (server.resume === 'auto') return 'Starting it again from the save…'
+  if (server.resume === 'gave-up')
+    return 'It kept failing, so it stays down until you press Start, which resumes the game from its save.'
+  return 'Start resumes the game from its save.'
+}
+
 /** What MultiServer is doing, while the game is Running. */
 function ServerLine({ server }: { server: ServerStatus }) {
   if (!server.reachable)
@@ -58,9 +68,18 @@ function ServerLine({ server }: { server: ServerStatus }) {
         save.
       </Text>
     )
+  if (server.state === 'stopped')
+    return (
+      <Text size="sm" c="orange">
+        The server isn't up: it was restarted, or the host was. {resumeText(server)}
+      </Text>
+    )
   if (server.state === 'crashed')
     return (
       <Alert color="red" title={`The server stopped unexpectedly (exit code ${server.exit_code})`}>
+        <Text size="sm" mb="xs">
+          {resumeText(server)}
+        </Text>
         <Code block mah={200} style={{ overflow: 'auto' }}>
           {server.log_tail.join('\n')}
         </Code>
@@ -76,6 +95,8 @@ function ServerLine({ server }: { server: ServerStatus }) {
 }
 
 const POLL_MS = 2000
+/** Otherwise: the server can stop by itself, and another admin can act. */
+const IDLE_MS = 10_000
 
 /** The latest generation run: its result, or what went wrong and which upload AP blamed. */
 function LatestGeneration({ generation }: { generation: Generation }) {
@@ -90,6 +111,12 @@ function LatestGeneration({ generation }: { generation: Generation }) {
       <Text size="sm">
         Generated seed {generation.seed_name} for {generation.players.length}{' '}
         {generation.players.length === 1 ? 'player' : 'players'}: {generation.players.join(', ')}
+      </Text>
+    )
+  if (generation.error_code === 'cancelled')
+    return (
+      <Text size="sm" c="dimmed">
+        The last generation was cancelled.
       </Text>
     )
   return (
@@ -171,30 +198,32 @@ export function CurrentGame({ onChanged }: { onChanged?: () => void }) {
   const [busy, setBusy] = useState(false)
   const [generations, setGenerations] = useState<Generation[]>([])
   const [server, setServer] = useState<ServerStatus | null>(null)
-  const [version, setVersion] = useState(0) // bump to reload
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [cancelling, setCancelling] = useState(false)
 
-  useEffect(() => {
-    const controller = new AbortController()
-    Promise.all([getGame(controller.signal), listGenerations(controller.signal)])
-      .then(async ([game, generations]) => {
-        setGame(game)
-        setGenerations(generations)
-        setServer(game.state === 'running' ? await getServer(controller.signal) : null)
-      })
-      .catch((e: unknown) => {
-        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : String(e))
-      })
-    return () => controller.abort()
-  }, [version])
-
-  // While generating, or while the server comes up or goes down, poll until it settles.
+  // Often while generating, or while the server comes up or goes down, until it settles.
   const settling =
-    game?.state === 'generating' || server?.state === 'starting' || server?.state === 'stopping'
-  useEffect(() => {
-    if (!settling) return
-    const timer = setInterval(() => setVersion((v) => v + 1), POLL_MS)
-    return () => clearInterval(timer)
-  }, [settling])
+    game?.state === 'generating' ||
+    server?.state === 'starting' ||
+    server?.state === 'stopping' ||
+    server?.resume === 'auto'
+  const reload = usePolled(
+    (signal) =>
+      Promise.all([getGame(signal), listGenerations(signal)])
+        .then(async ([game, generations]) => {
+          const server = game.state === 'running' ? await getServer(signal) : null
+          if (signal.aborted) return
+          setGame(game)
+          setGenerations(generations)
+          setServer(server)
+          setLoadError(null)
+          if (game.state !== 'generating') setCancelling(false)
+        })
+        .catch((e: unknown) => {
+          if (!signal.aborted) setLoadError(e instanceof Error ? e.message : String(e))
+        }),
+    settling ? POLL_MS : IDLE_MS,
+  )
 
   const save = async () => {
     setBusy(true)
@@ -217,14 +246,28 @@ export function CurrentGame({ onChanged }: { onChanged?: () => void }) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
-      setVersion((v) => v + 1)
+      reload()
+    }
+  }
+
+  const cancel = async () => {
+    setCancelling(true) // until the game has left Generating
+    setError(null)
+    try {
+      await cancelGeneration()
+    } catch (e) {
+      setCancelling(false)
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      reload()
     }
   }
 
   const info = game ? stateInfo[game.state] : null
-  // A Running game whose MultiServer stopped itself or crashed: Start resumes it (#97).
+  // A Running game whose MultiServer stopped itself, crashed (#97), or didn't come back with
+  // the host: Start resumes it.
   const resumable =
-    game?.state === 'running' && (server?.state === 'idle' || server?.state === 'crashed')
+    game?.state === 'running' && ['idle', 'crashed', 'stopped'].includes(server?.state ?? '')
   const hasOutput = game?.state === 'generated' || game?.state === 'running'
   return (
     <Card withBorder>
@@ -233,7 +276,7 @@ export function CurrentGame({ onChanged }: { onChanged?: () => void }) {
           <Text fw={500}>Current game{game ? ` #${game.id}` : ''}</Text>
           {info && <Badge color={info.color}>{info.label}</Badge>}
         </Group>
-        {info && (
+        {info && !(server && server.state !== 'running') && (
           <Text size="sm" c="dimmed">
             {info.help}
           </Text>
@@ -243,14 +286,23 @@ export function CurrentGame({ onChanged }: { onChanged?: () => void }) {
             {error}
           </Alert>
         )}
+        {loadError && <Alert color="red">{loadError}</Alert>}
         {server ? (
           <ServerLine server={server} />
         ) : (
           generations[0] && <LatestGeneration generation={generations[0]} />
         )}
-        {server?.state === 'running' && <ServerConsole />}
+        {/* Kept through a missed answer, so a half-typed line isn't lost. */}
+        {server && (server.state === 'running' || !server.reachable) && <ServerConsole />}
         {hasOutput && <PatchFiles key={generations[0]?.id} />}
         {hasOutput && <SpoilerLog key={`spoiler-${generations[0]?.id}`} />}
+        {game?.state === 'generating' && (
+          <Group>
+            <Button variant="light" color="red" loading={cancelling} onClick={cancel}>
+              Cancel generation
+            </Button>
+          </Group>
+        )}
         {game && game.actions.length > 0 && (
           <Group>
             {resumable && (
@@ -271,10 +323,7 @@ export function CurrentGame({ onChanged }: { onChanged?: () => void }) {
           </Group>
         )}
         {game?.archivable && (
-          <ArchiveButton
-            game={game}
-            onArchived={() => (onChanged ? onChanged() : setVersion((v) => v + 1))}
-          />
+          <ArchiveButton game={game} onArchived={() => (onChanged ? onChanged() : reload())} />
         )}
       </Stack>
     </Card>

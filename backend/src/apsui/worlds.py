@@ -62,11 +62,13 @@ def choose(session: Session, game_id: int, apworld_ids: Iterable[int]) -> dict[s
 
 
 def job_inputs(session: Session, settings: Settings, upload: Upload) -> dict[str, Path]:
-    """The library files to give the worker with this upload's YAML."""
+    """The library files to give the worker with this upload's YAML. One that has left the
+    library is skipped: `worlds` names every world that was locked at the time, also of games
+    this YAML doesn't use. If it does need it, the check says `world-not-loaded`."""
     inputs = {}
     for apworld_id in (upload.worlds or {}).values():
         apworld = session.get(Apworld, apworld_id)
-        if apworld is not None:
+        if apworld is not None and library_path(settings, apworld).is_file():
             inputs[f"{apworld.module}.apworld"] = library_path(settings, apworld)
     return inputs
 

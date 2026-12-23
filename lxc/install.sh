@@ -7,7 +7,8 @@
 #   apsui-worker  runs apworld code      a throwaway user, no network
 #   apsui-server  runs MultiServer       user apsui-server
 #
-#   install.sh [--ref <git ref>]       install, or upgrade to <ref> (re-run any time)
+#   install.sh [--ref <git ref>]       install, or upgrade to <ref> (re-run any time):
+#                                      a release tag, main (default) or next
 #   install.sh --uninstall [--purge]   remove it; --purge also deletes every game and setting
 #
 # Upgrades keep /var/lib/apsui (games, uploads, library, archives) and /etc/apsui/apsui.env.
@@ -88,11 +89,20 @@ mem_kb=$(awk '/MemTotal/ {print $2}' /proc/meminfo)
 upgrade=false
 if [ -x "$PREFIX/venv/bin/apsui-web" ]; then
     upgrade=true
-    port=$(sed -n 's/^APSUI_PORT=//p' "$CONFIG" 2>/dev/null || true)
-    state=$(curl -fsS --max-time 5 "http://127.0.0.1:${port:-8000}/api/game" 2>/dev/null \
-        | sed -n 's/.*"state":"\([a-z]*\)".*/\1/p' || true)
-    if [ "$state" = running ] || [ "$state" = generating ]; then
-        die "the game is $state: stop the server (or let generation finish) from the admin page first"
+    # From the database, as its owner: the API needs the admin's login since Alpha 2.
+    state=
+    if [ -f "$STATE/data/app.db" ]; then
+        state=$(runuser -u apsui-web -- "$PREFIX/venv/bin/python" -c '
+import sqlite3, sys
+row = sqlite3.connect(sys.argv[1]).execute("SELECT state FROM games WHERE is_current").fetchone()
+print(row[0] if row else "none")' "$STATE/data/app.db" 2>/dev/null) \
+            || echo "warning: can't tell whether a game is running; carrying on" >&2
+    fi
+    if [ "$state" = running ]; then
+        die "the game is running: stop the server from the admin page first"
+    elif [ "$state" = generating ]; then
+        die "a game is generating: wait for it, or cancel it from the admin page. If it is stuck,
+       'install.sh --uninstall' and then a new install keeps your data and settles it"
     fi
 fi
 

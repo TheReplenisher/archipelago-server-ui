@@ -106,3 +106,21 @@ def test_logins_are_recorded_and_refused_ones_too(client: TestClient) -> None:
 @pytest.mark.real_auth
 def test_the_audit_log_is_the_admins(client: TestClient) -> None:
     assert client.get("/api/audit").status_code == 401
+
+
+@pytest.mark.real_auth
+def test_refused_logins_cannot_push_out_the_rest(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(audit, "PRUNE_EVERY", 1)
+    monkeypatch.setattr(audit, "KEEP_REFUSED", 3)
+    monkeypatch.setattr(audit, "KEEP_AT_MOST", 10)
+    client.post("/api/admin/setup", json={"password": "the password"})
+    stranger = TestClient(client.app)
+    answers = [
+        stranger.post("/api/admin/login", json={"password": "nope"}).status_code for _ in range(30)
+    ]
+    assert answers[-1] == 429
+    entries = client.get("/api/audit").json()["entries"]
+    assert [e["action"] for e in entries] == ["login", "login", "login", "setup"]
+    assert 429 not in {e["status"] for e in entries}

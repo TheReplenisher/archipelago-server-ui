@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from apsui.models import Game
@@ -90,7 +91,11 @@ def current_game(session: Session) -> Game:
         now = datetime.now(UTC)
         game = Game(state=GameState.OPEN, is_current=True, created_at=now, updated_at=now)
         session.add(game)
-        session.commit()
+        try:
+            session.commit()
+        except IntegrityError:  # another request made it at the same moment
+            session.rollback()
+            game = session.scalars(select(Game).where(Game.is_current.is_(True))).one()
     return game
 
 

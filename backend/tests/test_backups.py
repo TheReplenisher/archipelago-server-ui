@@ -207,3 +207,39 @@ def test_restore_keeps_the_admins_password(client: TestClient, settings: Setting
     assert client.get("/api/game").status_code == 200  # still logged in
     client.post("/api/admin/logout")
     assert client.post("/api/admin/login", json={"password": "second one"}).status_code == 200
+
+
+def test_leftovers_of_an_interrupted_backup_do_not_block_the_next(settings: Settings) -> None:
+    folder = settings.data_dir / "backups"
+    (folder / ".incoming").mkdir(parents=True)
+    for name in (".apsui-1.zip.partial", ".apsui-1.zip.db", ".incoming/abc", "kept.zip"):
+        (folder / name).write_bytes(b"x")
+    (settings.data_dir / ".restore").mkdir()
+    with TestClient(create_app(settings)) as client:
+        assert not (settings.data_dir / ".restore").exists()
+        assert sorted(p.name for p in folder.iterdir()) == ["kept.zip"]
+        assert backup(client, archives=False)["readable"]
+
+
+def test_a_failed_backup_says_why(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    def full(*_args: object, **_kwargs: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("apsui.backups.snapshot_db", full)
+        assert client.post("/api/backups", json={"archives": False}).status_code == 202
+        for _ in range(250):
+            listing = client.get("/api/backups").json()
+            if not listing["making"]:
+                break
+            time.sleep(0.02)
+    assert listing["error"] == "No space left on device"
+    backup(client, archives=False)
+    assert client.get("/api/backups").json()["error"] is None
+
+
+def test_no_restore_or_second_backup_while_one_is_being_made(client: TestClient) -> None:
+    made = backup(client, archives=False)
+    client.app.state.backup_run.making = True  # type: ignore[attr-defined]
+    assert restore(client, made["name"], status=409)["detail"]["code"] == "busy"
+    assert client.post("/api/backups", json={"archives": False}).status_code == 409

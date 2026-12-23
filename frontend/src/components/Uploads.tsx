@@ -3,7 +3,6 @@ import {
   Badge,
   Button,
   Card,
-  FileButton,
   Group,
   MultiSelect,
   Stack,
@@ -12,11 +11,14 @@ import {
   Tooltip,
 } from '@mantine/core'
 import { IconUpload } from '@tabler/icons-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { usePolled } from '../hooks/usePolled'
 import { ErrorCode } from './ErrorCode'
+import { FilePicker } from './FilePicker'
 import { FixNamesModal } from './FixNamesModal'
 import { OverrideVersionModal } from './OverrideVersionModal'
 import { UploadedBy } from './UploadedBy'
+import { uploadEach } from './uploadEach'
 import {
   listApworlds,
   listUploads,
@@ -43,49 +45,45 @@ const statusLabel: Partial<Record<UploadStatus, string>> = {
 }
 
 const POLL_MS = 1000
+/** While nothing is being checked: players upload too. */
+const IDLE_MS = 10_000
 
 /** Player YAMLs for the current game: upload (admin only in Alpha 1), status, slots. */
 export function Uploads() {
   const [uploads, setUploads] = useState<Upload[]>([])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [version, setVersion] = useState(0) // bump to reload the list
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [fixing, setFixing] = useState<Upload | null>(null)
   const [library, setLibrary] = useState<Apworld[]>([])
   const [locks, setLocks] = useState<WorldLock[]>([])
   const [picked, setPicked] = useState<string[]>([])
   const [overriding, setOverriding] = useState<WorldLock | null>(null)
 
-  useEffect(() => {
-    const controller = new AbortController()
-    Promise.all([
-      listUploads(controller.signal),
-      listApworlds(controller.signal),
-      listWorlds(controller.signal),
-    ])
-      .then(([uploads, apworlds, worlds]) => {
-        setUploads(uploads)
-        setLibrary(apworlds.filter((a) => a.status === 'approved'))
-        setLocks(worlds)
-      })
-      .catch((e: unknown) => {
-        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : String(e))
-      })
-    return () => controller.abort()
-  }, [version])
-
-  // While a file is being checked, poll until the worker is done with it.
+  // Often while a file is being checked, until the worker is done with it.
   const pending = uploads.some((u) => u.status === 'pending')
+  const reload = usePolled(
+    (signal) =>
+      Promise.all([listUploads(signal), listApworlds(signal), listWorlds(signal)])
+        .then(([uploads, apworlds, worlds]) => {
+          setUploads(uploads)
+          const approved = apworlds.filter((a) => a.status === 'approved')
+          setLibrary(approved)
+          // One taken out of the library can't stay picked.
+          setPicked((old) => old.filter((id) => approved.some((a) => String(a.id) === id)))
+          setLocks(worlds)
+          setLoadError(null)
+        })
+        .catch((e: unknown) => {
+          if (!signal.aborted) setLoadError(e instanceof Error ? e.message : String(e))
+        }),
+    pending ? POLL_MS : IDLE_MS,
+  )
   const usesWorld = (world: string) =>
     uploads.filter(
       (u) =>
         (u.status === 'accepted' || u.status === 'needs-name') && (u.games ?? []).includes(world),
     ).length
-  useEffect(() => {
-    if (!pending) return
-    const timer = setInterval(() => setVersion((v) => v + 1), POLL_MS)
-    return () => clearInterval(timer)
-  }, [pending])
 
   const act = async (action: () => Promise<unknown>) => {
     setBusy(true)
@@ -96,8 +94,16 @@ export function Uploads() {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
-      setVersion((v) => v + 1)
+      reload()
     }
+  }
+
+  const upload = async (files: File[]) => {
+    setBusy(true)
+    setError(null)
+    setError(await uploadEach(files, (file) => uploadYaml(file, picked.map(Number))))
+    setBusy(false)
+    reload()
   }
 
   const slotCount = uploads
@@ -161,7 +167,7 @@ export function Uploads() {
           })}
         {library.length > 0 && (
           <MultiSelect
-            label="Custom apworlds for this YAML"
+            label="Custom apworlds for these YAMLs"
             description="Games not picked use their locked version, else the official world"
             placeholder="Official worlds"
             data={library.map((a) => ({
@@ -174,10 +180,7 @@ export function Uploads() {
             maw={480}
           />
         )}
-        <FileButton
-          onChange={(file) => file && act(() => uploadYaml(file, picked.map(Number)))}
-          accept=".yaml,.yml,text/yaml"
-        >
+        <FilePicker onPick={upload} accept=".yaml,.yml,text/yaml" multiple>
           {(props) => (
             <Button
               {...props}
@@ -185,15 +188,16 @@ export function Uploads() {
               loading={busy}
               w="fit-content"
             >
-              Upload YAML
+              Upload YAMLs
             </Button>
           )}
-        </FileButton>
+        </FilePicker>
         {error && (
-          <Alert color="red" title="Upload failed">
+          <Alert color="red" title="Something went wrong" style={{ whiteSpace: 'pre-line' }}>
             {error}
           </Alert>
         )}
+        {loadError && <Alert color="red">{loadError}</Alert>}
         {uploads.length > 0 && (
           <Table.ScrollContainer minWidth={420}>
             <Table verticalSpacing="xs">
@@ -263,7 +267,7 @@ export function Uploads() {
           onClose={() => setOverriding(null)}
           onDone={() => {
             setOverriding(null)
-            setVersion((v) => v + 1)
+            reload()
           }}
         />
       )}
@@ -273,7 +277,7 @@ export function Uploads() {
           onClose={() => setFixing(null)}
           onDone={() => {
             setFixing(null)
-            setVersion((v) => v + 1)
+            reload()
           }}
         />
       )}

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from apsui import hosting, patches, spoiler
 from apsui.archives import is_empty
 from apsui.db import get_session
-from apsui.generation import GenerationError, discard_output, start, summary
+from apsui.generation import GenerationError, cancel, discard_output, start, summary
 from apsui.lifecycle import Action, GameState, TransitionError, allowed_actions, apply, current_game
 from apsui.models import Game, Generation
 from apsui.uploads import unsettled_count
@@ -122,6 +122,17 @@ def generate(request: Request, session: SessionDep) -> GenerationOut:
     return GenerationOut.model_validate(summary(session, generation))
 
 
+@router.post("/generate/cancel")
+def cancel_generation(request: Request, session: SessionDep) -> GenerationOut:
+    """Stop the generation under way and return to Locked. A job already running takes a
+    moment to end: poll GET /api/game."""
+    try:
+        generation = cancel(session, request.app.state.jobs)
+    except GenerationError as exc:
+        raise _generation_error(exc) from exc
+    return GenerationOut.model_validate(summary(session, generation))
+
+
 @router.post("/discard-output")
 def discard(request: Request, session: SessionDep) -> GameOut:
     """Throw the generated output away and return to Locked."""
@@ -149,6 +160,7 @@ def _hosting_error(exc: hosting.HostingError) -> HTTPException:
 async def start_server(request: Request, session: SessionDep) -> GameOut:
     """Start the live server on the generated game (Generated → Running). It reports
     `starting` until MultiServer is up; see GET /api/server."""
+    request.app.state.keeper.reset()  # the admin's own Start: it may try again by itself
     try:
         return game_out(await hosting.start(session, request.app.state.settings), session)
     except hosting.HostingError as exc:
