@@ -213,7 +213,22 @@ echo "upload log: ok"
 echo "--- generation: lock, then real AP generates; the server service sees the output"
 custom=$(curl -fsS "$base/uploads" | python3 -c 'import json,sys; print(next(u["id"] for u in json.load(sys.stdin) if u["filename"] == "game-unknown__custom-world.yaml"))')
 curl -fsS -X DELETE "$base/uploads/$custom" >/dev/null  # the sample world is a stub
+# No slot uses that world now, so it can leave the library; the replacement is still in use.
+curl -fsS -X DELETE "$base/apworlds/$id" | grep -q '"status":"removed"' \
+    || { echo "removing an unused apworld failed"; exit 1; }
+[ "$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE "$base/apworlds/$apquest")" = 409 ] \
+    || { echo "an apworld in use could be removed"; exit 1; }
 curl -fsS -X POST "$base/game/lock" | grep -q '"state":"locked"' || { echo "lock failed"; exit 1; }
+curl -fsS -X POST "$base/game/generate" >/dev/null
+sleep 2  # the worker has it, most likely; cancelling a queued one is fine too
+curl -fsS -X POST "$base/game/generate/cancel" >/dev/null || { echo "cancel failed"; exit 1; }
+for _ in $(seq $((20 * scale))); do
+    curl -fsS "$base/game" | grep -q '"state":"locked"' && break
+    sleep 1
+done
+curl -fsS "$base/game/generations" | grep -q '"error_code":"cancelled"' \
+    || { echo "not cancelled: $(curl -fsS "$base/game/generations")"; exit 1; }
+echo "cancel: ok"
 curl -fsS -X POST "$base/game/generate" >/dev/null
 for _ in $(seq $((180 * scale))); do
     curl -fsS "$base/game" | grep -q '"state":"generating"' || break
@@ -407,6 +422,43 @@ assert cheat and cheat[-1]["type"] == "Notice", f
 assert "Confetti Cannon" in cheat[-1]["parts"][0]["text"], cheat[-1]
 assert not any(e["type"] in ("Hint", "Tutorial", "CommandResult") for e in f["entries"]), f
 print("player feed:", len(f["entries"]), "entries")' || { echo "player feed wrong"; exit 1; }
+
+echo "--- a chat message longer than the supervisor's buffer doesn't stall the server"
+py server <<'PY' || { echo "couldn't send the long message"; exit 1; }
+import asyncio, json, websockets
+async def main():
+    async with websockets.connect("ws://127.0.0.1:38281", max_size=None) as ws:
+        await ws.recv()
+        await ws.send(json.dumps([{
+            "cmd": "Connect", "password": "compose pw", "game": "", "name": "Alice", "uuid": "t",
+            "version": {"major": 0, "minor": 6, "build": 8, "class": "Version"},
+            "items_handling": 0, "tags": ["TextOnly"], "slot_data": False}]))
+        while not any(m["cmd"] == "Connected" for m in json.loads(await ws.recv())):
+            pass
+        for text in ("x" * 200_000, "after the long one"):
+            await ws.send(json.dumps([{"cmd": "Say", "text": text}]))
+        await asyncio.sleep(2)
+asyncio.run(main())
+PY
+py server <<'PY' || { echo "the server's output stopped at a long line"; exit 1; }
+log = open("/data/game/logs/server.log").read()
+assert "x" * 200_000 in log and "after the long one" in log, log[-500:]
+PY
+
+echo "--- the server container restarts mid-game: still Running, and Start resumes it"
+compose restart -t 30 server >/dev/null 2>&1
+for _ in $(seq $((30 * scale))); do
+    curl -fsS "$base/server" | grep -q '"state":"stopped"' && break
+    sleep 1
+done
+curl -fsS "$base/game" | grep -q '"state":"running"' || { echo "the game isn't Running"; exit 1; }
+curl -fsS -X POST "$base/game/start" >/dev/null || { echo "resuming after a restart failed"; exit 1; }
+for _ in $(seq $((90 * scale))); do
+    curl -fsS "$base/server" | grep -q '"state":"running"' && break
+    sleep 1
+done
+curl -fsS "$base/server" | grep -q '"state":"running"' || { echo "not resumed"; exit 1; }
+echo "restart: ok"
 curl -fsS -X POST "$base/game/stop" | grep -q '"state":"generated"' || { echo "stop failed"; exit 1; }
 [ "$(curl -sS -o /dev/null -w '%{http_code}' -b "$jar" "$base/slot")" = 503 ] \
     || { echo "slot view while stopped isn't 503"; exit 1; }
