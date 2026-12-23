@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from apsui import __version__
+from apsui import WHATS_NEW, __version__
 from apsui.config import Settings
 from apsui.db import get_session
 from apsui.same_origin import LOCAL_SUFFIXES
@@ -33,6 +33,19 @@ def health(session: SessionDep) -> Health:
     """Liveness, for container healthchecks. The health page uses /api/health/details."""
     session.execute(text("SELECT 1"))
     return Health(status="ok", version=__version__, database="ok")
+
+
+class WhatsNew(BaseModel):
+    version: str
+    date: str
+    notes: list[str]
+    """Everything new since the last release, in plain words."""
+
+
+@router.get("/whats-new")
+def whats_new() -> WhatsNew:
+    """The latest notes, for the page's What's new."""
+    return WhatsNew.model_validate(WHATS_NEW)
 
 
 class ServiceHealth(BaseModel):
