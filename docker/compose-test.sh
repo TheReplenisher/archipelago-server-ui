@@ -445,8 +445,9 @@ log = open("/data/game/logs/server.log").read()
 assert "x" * 200_000 in log and "after the long one" in log, log[-500:]
 PY
 
-echo "--- the server container restarts mid-game: still Running, and Start resumes it"
-compose restart -t 30 server >/dev/null 2>&1
+echo "--- the server container is replaced mid-game, as an update does: Start resumes it"
+# A new container, not a restart: with SELinux, it can't use files labelled for the old one.
+compose up -d --force-recreate --no-deps -t 30 server >/dev/null 2>&1
 for _ in $(seq $((30 * scale))); do
     curl -fsS "$base/server" | grep -q '"state":"stopped"' && break
     sleep 1
@@ -458,7 +459,7 @@ for _ in $(seq $((90 * scale))); do
     sleep 1
 done
 curl -fsS "$base/server" | grep -q '"state":"running"' || { echo "not resumed"; exit 1; }
-echo "restart: ok"
+echo "replaced: ok"
 curl -fsS -X POST "$base/game/stop" | grep -q '"state":"generated"' || { echo "stop failed"; exit 1; }
 [ "$(curl -sS -o /dev/null -w '%{http_code}' -b "$jar" "$base/slot")" = 503 ] \
     || { echo "slot view while stopped isn't 503"; exit 1; }

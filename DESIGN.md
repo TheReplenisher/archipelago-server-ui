@@ -510,6 +510,10 @@ Decided with conne (2026-10-18) and while building it:
 - **After a restart of the host or the server service,** the game is still Running but
   MultiServer isn't up. The Admin tab says so and Start resumes it from the save, as after a
   crash or an idle stop (#97). It doesn't start by itself.
+- **MultiServer starts without Archipelago's default files** (`Players`, sprites, Lua
+  scripts), which Archipelago copies into its user folder at every start. It has no use for
+  them, and with SELinux the copies carry a label only the container that made them may use:
+  the one that replaced it in an update couldn't write over them, and MultiServer crashed.
 - **The supervisor reads MultiServer's output whatever its shape:** a line longer than its
   buffer is read in pieces, since MultiServer would block on a full pipe if reading stopped.
 - **MultiServer is started with `--host 0.0.0.0`** and the game port, on the one
