@@ -80,6 +80,35 @@ assert job is not None and job.status == "ok", (job.status if job else None, job
 print("ping job: ok")
 PY
 
+echo "--- a running job is stopped when web asks, across the two containers"
+compose exec -T web python - "$scale" <<'PY'
+import sys, time
+from apsui_worker.protocol import State
+from apsui.config import get_settings
+from apsui.db import make_engine, make_sessionmaker
+from apsui.jobs import JobQueue
+from apsui.models import Job
+
+settings, scale = get_settings(), int(sys.argv[1])
+sessions = make_sessionmaker(make_engine(settings.database_url))
+jobs = JobQueue(settings.resolved_jobs_dir)
+with sessions() as session:
+    job_id = jobs.submit(session, "ping", params={"sleep": 60 * scale}).id
+    for _ in range(100 * scale):
+        if job_id in jobs.dirs.ids(State.RUNNING):
+            break
+        time.sleep(0.1)
+    assert jobs.cancel(session, job_id) is False, "the worker never had it"
+for _ in range(40 * scale):  # far less than the job would take
+    with sessions() as session:
+        job = session.get(Job, job_id)
+        if job.status not in ("queued", "running"):
+            break
+    time.sleep(0.5)
+assert (job.status, job.error_code) == ("error", "cancelled"), (job.status, job.error_code)
+print("stopping a job: ok")
+PY
+
 echo "--- apworlds: inspected by web, import-tested by the worker (real AP), approved"
 base="http://127.0.0.1:$APSUI_WEB_PORT/api"
 wait_checked() {
@@ -220,7 +249,7 @@ curl -fsS -X DELETE "$base/apworlds/$id" | grep -q '"status":"removed"' \
     || { echo "an apworld in use could be removed"; exit 1; }
 curl -fsS -X POST "$base/game/lock" | grep -q '"state":"locked"' || { echo "lock failed"; exit 1; }
 curl -fsS -X POST "$base/game/generate" >/dev/null
-sleep 2  # the worker has it, most likely; cancelling a queued one is fine too
+# At once: this small game is done in two or three seconds, and a finished one is kept.
 curl -fsS -X POST "$base/game/generate/cancel" >/dev/null || { echo "cancel failed"; exit 1; }
 for _ in $(seq $((20 * scale))); do
     curl -fsS "$base/game" | grep -q '"state":"locked"' && break
