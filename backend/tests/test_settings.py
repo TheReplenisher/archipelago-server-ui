@@ -79,6 +79,7 @@ def test_the_defaults_and_every_field(client: TestClient, settings: Settings) ->
         "start",
         "generation",
         "upload",
+        "now",
         "archive",
     }
 

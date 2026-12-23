@@ -474,21 +474,36 @@ log = open("/data/game/logs/server.log").read()
 assert "x" * 200_000 in log and "after the long one" in log, log[-500:]
 PY
 
-echo "--- the server container is replaced mid-game, as an update does: Start resumes it"
+echo "--- the server container is replaced mid-game, as an update does: it starts by itself"
 # A new container, not a restart: with SELinux, it can't use files labelled for the old one.
 compose up -d --force-recreate --no-deps -t 30 server >/dev/null 2>&1
-for _ in $(seq $((30 * scale))); do
-    curl -fsS "$base/server" | grep -q '"state":"stopped"' && break
-    sleep 1
-done
-curl -fsS "$base/game" | grep -q '"state":"running"' || { echo "the game isn't Running"; exit 1; }
-curl -fsS -X POST "$base/game/start" >/dev/null || { echo "resuming after a restart failed"; exit 1; }
-for _ in $(seq $((90 * scale))); do
-    curl -fsS "$base/server" | grep -q '"state":"running"' && break
-    sleep 1
-done
-curl -fsS "$base/server" | grep -q '"state":"running"' || { echo "not resumed"; exit 1; }
+wait_hosted() {
+    for _ in $(seq $((90 * scale))); do
+        curl -fsS "$base/server" | grep -q '"state":"running"' && return 0
+        sleep 1
+    done
+    echo "not started again: $(curl -fsS "$base/server")"; exit 1
+}
+wait_hosted
 echo "replaced: ok"
+
+echo "--- MultiServer is killed: it starts again by itself, and the audit log says so"
+started=$(curl -fsS "$base/server" | python3 -c 'import json,sys; print(json.load(sys.stdin)["started_at"])')
+py server <<'PY'
+import os, pathlib, signal
+for p in pathlib.Path("/proc").glob("[0-9]*/cmdline"):
+    if b"apsui_server.multiserver" in p.read_bytes():
+        os.kill(int(p.parent.name), signal.SIGKILL)
+PY
+for _ in $(seq $((60 * scale))); do
+    curl -fsS "$base/server" | grep -q "$started" || break
+    sleep 1
+done
+wait_hosted
+curl -fsS "$base/server" | grep -q "$started" && { echo "it was never killed"; exit 1; }
+curl -fsS "$base/audit?action=auto_resume" | grep -q '"server_was":"crashed"' \
+    || { echo "not in the audit log"; exit 1; }
+echo "killed: ok"
 curl -fsS -X POST "$base/game/stop" | grep -q '"state":"generated"' || { echo "stop failed"; exit 1; }
 [ "$(curl -sS -o /dev/null -w '%{http_code}' -b "$jar" "$base/slot")" = 503 ] \
     || { echo "slot view while stopped isn't 503"; exit 1; }

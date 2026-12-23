@@ -6,10 +6,10 @@ custom apworlds (all checked before they're accepted), the admin generates and r
 the server from a console with command assistance, players follow their own slot's
 items and hints, and finished games are archived.
 
-> **Status: alpha.** The latest release is Alpha 1 (`v0.1.0-alpha.1`); Alpha 2 is being
-> tested. It adds the admin login, player uploads, backups and an audit log to running a game
-> end to end: checking YAMLs and apworlds, generating, hosting, the console and server feed,
-> archives, and each player's view of their slot. **Health → What's new** lists what changed.
+> **Status: Alpha 2 (`v0.1.0-alpha.2.4`).** You can run a game end to end: checking YAMLs and
+> apworlds, generating, hosting, the console and server feed, archives, and each player's view
+> of their slot. Alpha 2 adds the admin login, player uploads, backups and an audit log.
+> **Health → What's new** lists what changed.
 > See [DESIGN.md](DESIGN.md) for the plan and [ROADMAP.md](ROADMAP.md) for what comes when.
 
 **Unofficial.** This project is not affiliated with or endorsed by the Archipelago project.
@@ -126,8 +126,10 @@ Everything else is on the **Admin** tab.
    their slot name. If their game needs a patch file, download it from the
    **Current game** card and send it to them.
 5. **Save** writes the save file without stopping; **Stop server** saves and shuts down,
-   and **Start server** resumes from the save. After the host restarts, the game waits for
-   you to press **Start server**.
+   and **Start server** resumes from the save. After a crash or a restart of the host, a
+   running game starts again by itself, from its last save; turn off **Start again by
+   itself** in Settings if you'd rather press **Start server**. If it crashes three times in
+   a row, it waits for you.
 6. While the server runs, the **console** sends a line to MultiServer's own console: pick
    a **Command** and fill in its arguments (players, items and locations are searchable
    lists from the game), or type any `/command`, or a message to every player. The up
@@ -260,9 +262,9 @@ volumes (database, apworld library and archives; job queue; current game; contro
 socket), which an upgrade keeps.
 
 **Which version you get:** the default image tag, `edge`, is the latest build of `main`. Set
-`APSUI_IMAGE` for another: `ghcr.io/thereplenisher/archipelago-server-ui:0.1.0-alpha.1` stays
+`APSUI_IMAGE` for another: `ghcr.io/thereplenisher/archipelago-server-ui:0.1.0-alpha.2.4` stays
 on one release, and `…:next` is the upcoming release while it is still being tested (in an
-LXC, `--ref v0.1.0-alpha.1` and `--ref next`). Don't go back from `next` to an older version
+LXC, `--ref v0.1.0-alpha.2.4` and `--ref next`). Don't go back from `next` to an older version
 with the same data: restore a backup from before instead.
 
 ## Uninstall

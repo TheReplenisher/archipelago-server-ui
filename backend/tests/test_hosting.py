@@ -30,6 +30,8 @@ for line in sys.stdin:
     elif line.strip() == "idle":  # as auto_shutdown does
         print("Shutting down due to inactivity.", flush=True)
         sys.exit(0)
+    elif line.strip() == "crash":
+        sys.exit(1)
     else:
         with Path(sys.argv[1]).with_suffix(".console").open("a") as f:
             f.write(line)

@@ -43,6 +43,7 @@ const groups: { key: SettingField['group']; title: string; note: string }[] = [
 
 const appliesBadge: Record<SettingField['applies'], string> = {
   live: 'Live',
+  now: 'At once',
   start: 'Next start',
   generation: 'Next generation',
   upload: 'Next upload',

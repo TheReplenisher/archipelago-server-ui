@@ -69,6 +69,9 @@ class Settings(BaseSettings):
             return value.rsplit(":", 1)[1]
         return value
 
+    keeper_interval: float = 5.0
+    """Seconds between checks that a Running game's server is up (apsui.keeper)."""
+
     feed_poll_interval: float = 0.5
     """Seconds between checks of MultiServer's log for the server feed."""
 

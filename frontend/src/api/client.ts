@@ -326,6 +326,8 @@ export interface ServerStatus {
   exit_code: number | null
   /** MultiServer's last lines, when it crashed. */
   log_tail: string[]
+  /** While it is down: started again by itself, waits for Start, or gave up trying. */
+  resume?: 'auto' | 'manual' | 'gave-up' | null
 }
 
 export const getServer = (signal?: AbortSignal) => getJson<ServerStatus>('/server', { signal })
@@ -426,9 +428,9 @@ export interface SettingField {
   help: string
   group: 'server' | 'generation' | 'uploads' | 'archives' | 'advanced'
   kind: 'text' | 'password' | 'number' | 'bool' | 'choice' | 'multi'
-  /** live: at once on a running server; else at the next start, generation, upload or
-   * archive. */
-  applies: 'live' | 'start' | 'generation' | 'upload' | 'archive'
+  /** live: at once on a running server; now: at once; else at the next start, generation,
+   * upload or archive. */
+  applies: 'live' | 'now' | 'start' | 'generation' | 'upload' | 'archive'
   choices: { value: string | number; label: string }[]
   min: number | null
   max: number | null
