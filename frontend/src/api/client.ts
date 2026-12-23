@@ -92,6 +92,15 @@ export interface Health {
   database: 'ok'
 }
 
+export interface WhatsNew {
+  version: string
+  /** YYYY-MM-DD */
+  date: string
+  notes: string[]
+}
+
+export const getWhatsNew = (signal?: AbortSignal) => getJson<WhatsNew>('/whats-new', { signal })
+
 export const getHealth = (signal?: AbortSignal) => getJson<Health>('/health', { signal })
 
 export type GameState = 'open' | 'locked' | 'generating' | 'generated' | 'running' | 'archived'
@@ -110,6 +119,9 @@ export interface Game {
 export const getGame = (signal?: AbortSignal) => getJson<Game>('/game', { signal })
 /** Generate answers with the new generation run; the others with the game. */
 export const runGameAction = (action: GameAction) => postJson<unknown>(`/game/${action}`)
+
+/** Stop the generation under way. One already running takes a moment to end. */
+export const cancelGeneration = () => postJson<Generation>('/game/generate/cancel')
 
 export type UploadStatus = 'pending' | 'needs-name' | 'accepted' | 'rejected' | 'removed'
 
@@ -177,7 +189,7 @@ export const renameUpload = (id: number, names: { document: number; name: string
 
 export const cancelUpload = (id: number) => postJson<Upload>(`/uploads/${id}/cancel`)
 
-export type ApworldStatus = 'checking' | 'pending' | 'approved' | 'rejected'
+export type ApworldStatus = 'checking' | 'pending' | 'approved' | 'rejected' | 'removed'
 
 export interface Apworld {
   id: number
@@ -232,6 +244,10 @@ export function uploadApworld(file: File) {
 
 export const approveApworld = (id: number) => postJson<Apworld>(`/apworlds/${id}/approve`)
 export const rejectApworld = (id: number) => postJson<Apworld>(`/apworlds/${id}/reject`)
+
+/** Take it out of the library; refused while the current game uses it. */
+export const removeApworld = (id: number) =>
+  getJson<Apworld>(`/apworlds/${id}`, { method: 'DELETE' })
 
 export type UploadKind = 'yaml' | 'apworld'
 
@@ -619,12 +635,15 @@ export function loadReceipts(): Receipt[] {
   }
 }
 
-export function saveReceipts(receipts: Receipt[]) {
+/** Keeps the newest receipts, and returns them: the API answers for MAX_RECEIPTS at most. */
+export function saveReceipts(receipts: Receipt[]): Receipt[] {
+  const kept = receipts.slice(-MAX_RECEIPTS)
   try {
-    localStorage.setItem(RECEIPTS_KEY, JSON.stringify(receipts.slice(-MAX_RECEIPTS)))
+    localStorage.setItem(RECEIPTS_KEY, JSON.stringify(kept))
   } catch {
     // Private windows and blocked storage: the receipts last as long as the page.
   }
+  return kept
 }
 
 interface Uploaded {
@@ -702,6 +721,8 @@ export interface Backup {
 export interface BackupList {
   backups: Backup[]
   making: boolean
+  /** Why the last one couldn't be made. */
+  error?: string | null
   total_size: number
 }
 

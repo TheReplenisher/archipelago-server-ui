@@ -1,6 +1,7 @@
 import { Badge, Card, Group, Text } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import { getHealth, type Health } from '../api/client'
+import { WhatsNew } from './WhatsNew'
 
 type State = { kind: 'loading' } | { kind: 'ok'; health: Health } | { kind: 'error' }
 
@@ -21,9 +22,16 @@ export function BackendStatus() {
     <Card withBorder>
       <Group justify="space-between">
         <Text fw={500}>Backend</Text>
-        {state.kind === 'loading' && <Badge color="gray">Checking…</Badge>}
-        {state.kind === 'ok' && <Badge color="green">Online · v{state.health.version}</Badge>}
-        {state.kind === 'error' && <Badge color="red">Unreachable</Badge>}
+        <Group gap="xs">
+          <WhatsNew />
+          {state.kind === 'loading' && <Badge color="gray">Checking…</Badge>}
+          {state.kind === 'ok' && (
+            <Badge color="green" tt="none">
+              Online · v{state.health.version}
+            </Badge>
+          )}
+          {state.kind === 'error' && <Badge color="red">Unreachable</Badge>}
+        </Group>
       </Group>
     </Card>
   )

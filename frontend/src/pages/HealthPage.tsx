@@ -1,7 +1,9 @@
 import { Alert, Badge, Card, Group, Progress, Stack, Table, Text, Title } from '@mantine/core'
 import { IconAlertTriangle } from '@tabler/icons-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { getHealthDetails, type HealthDetails } from '../api/client'
+import { WhatsNew } from '../components/WhatsNew'
+import { usePolled } from '../hooks/usePolled'
 
 const REFRESH_MS = 10_000
 
@@ -16,24 +18,19 @@ const serviceLabel = { web: 'Web', worker: 'Worker', server: 'Server' }
 export function HealthPage() {
   const [health, setHealth] = useState<HealthDetails | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [version, setVersion] = useState(0)
 
-  useEffect(() => {
-    const controller = new AbortController()
-    getHealthDetails(controller.signal)
-      .then((h) => {
-        setHealth(h)
-        setError(null)
-      })
-      .catch((e: unknown) => {
-        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : String(e))
-      })
-    const timer = setTimeout(() => setVersion((v) => v + 1), REFRESH_MS)
-    return () => {
-      controller.abort()
-      clearTimeout(timer)
-    }
-  }, [version])
+  usePolled(
+    (signal) =>
+      getHealthDetails(signal)
+        .then((h) => {
+          setHealth(h)
+          setError(null)
+        })
+        .catch((e: unknown) => {
+          if (!signal.aborted) setError(e instanceof Error ? e.message : String(e))
+        }),
+    REFRESH_MS,
+  )
 
   return (
     <Stack maw={960}>
@@ -73,7 +70,9 @@ export function HealthPage() {
               <Table.Tbody>
                 <Table.Tr>
                   <Table.Th w={220}>Archipelago Server UI</Table.Th>
-                  <Table.Td>v{health.version}</Table.Td>
+                  <Table.Td>
+                    v{health.version} <WhatsNew />
+                  </Table.Td>
                 </Table.Tr>
                 <Table.Tr>
                   <Table.Th>Archipelago</Table.Th>

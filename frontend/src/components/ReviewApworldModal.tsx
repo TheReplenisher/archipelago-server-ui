@@ -5,6 +5,7 @@ import {
   approveApworld,
   getApworld,
   rejectApworld,
+  removeApworld,
   type Apworld,
   type ApworldDetail,
 } from '../api/client'
@@ -30,6 +31,7 @@ export function ReviewApworldModal({ apworld, onClose, onDone }: Props) {
   const [detail, setDetail] = useState<ApworldDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [removing, setRemoving] = useState(false)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -125,6 +127,30 @@ export function ReviewApworldModal({ apworld, onClose, onDone }: Props) {
             </>
           )}
           {error && <Alert color="red">{error}</Alert>}
+          {detail.status === 'approved' && !removing && (
+            <Group justify="flex-end">
+              <Button variant="subtle" color="red" onClick={() => setRemoving(true)}>
+                Remove from the library
+              </Button>
+            </Group>
+          )}
+          {detail.status === 'approved' && removing && (
+            <Group justify="flex-end">
+              <Text size="sm">
+                Nobody can pick it for a YAML any more. Archived games keep their own copy.
+              </Text>
+              <Button variant="default" onClick={() => setRemoving(false)}>
+                Keep it
+              </Button>
+              <Button
+                color="red"
+                loading={busy}
+                onClick={() => run(() => removeApworld(detail.id))}
+              >
+                Remove
+              </Button>
+            </Group>
+          )}
           {detail.status === 'pending' && (
             <Group justify="flex-end">
               <Button
