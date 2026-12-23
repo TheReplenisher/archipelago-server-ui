@@ -35,6 +35,6 @@ Approving an apworld means trusting its author. Only approve worlds from sources
 
 ## Supported versions
 
-Alpha. Only the latest release (`main`, currently `v0.1.0-alpha.1`) and the upcoming one
+Alpha. Only the latest release (`main`, currently `v0.1.0-alpha.2.4`) and the upcoming one
 (`next`) are supported. Fixes go into `next`, and urgent ones straight to `main`:
 [docs/releasing.md](docs/releasing.md).

@@ -1,6 +1,6 @@
 # Archipelago Server UI — Design
 
-> **Status:** Alpha 1 is released, and Alpha 2 is built and being tested.
+> **Status:** Alpha 1 and Alpha 2 are released; Beta is next.
 > What is planned for later is in [ROADMAP.md](ROADMAP.md); the work itself is tracked
 > as GitHub issues, one milestone per release stage. How changes reach a release:
 > [docs/releasing.md](docs/releasing.md).
