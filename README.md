@@ -108,6 +108,8 @@ docker compose exec web apsui-admin set-password   # Docker Compose
 apsui-admin set-password                           # LXC, as root
 ```
 
+From the Proxmox host instead: `pct exec <id> -- /usr/local/bin/apsui-admin set-password`.
+
 Everything else is on the **Admin** tab.
 
 1. **Custom games:** upload their `.apworld` files under **Apworlds**. Each is inspected

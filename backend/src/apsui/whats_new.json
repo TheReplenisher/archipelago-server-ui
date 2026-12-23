@@ -1,5 +1,5 @@
 {
-  "version": "0.1.0-alpha.2.1",
+  "version": "0.1.0-alpha.2.2",
   "date": "2026-12-23",
   "notes": [
     "Admin login: the first person to open Admin sets the password. Forgotten it? apsui-admin set-password, from a shell on the host.",
