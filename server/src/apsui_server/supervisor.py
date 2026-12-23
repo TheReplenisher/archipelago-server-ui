@@ -21,10 +21,12 @@ import argparse
 import asyncio
 import collections
 import contextlib
+import json
 import logging
 import os
 import signal
 import sys
+from collections.abc import Coroutine, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -48,7 +50,12 @@ SOCKET_MODE = 0o660
 
 STOP_TIMEOUT = 30.0
 """Seconds MultiServer gets to save and exit before it is terminated."""
+WATCH_TIMEOUT = 5.0
+"""Seconds to wait, once MultiServer has exited, for the last of its output."""
 LOG_TAIL_LINES = 40
+MAX_TAIL_LINE = 2000
+MAX_TAIL_BYTES = 40_000
+"""A crash report has to fit in one control message (MAX_MESSAGE_BYTES)."""
 READY_MARKER = "Hosting game at"
 IDLE_MARKER = "Shutting down due to inactivity"  # auto_shutdown (#25)
 MAX_COMMAND_CHARS = 1000
@@ -86,6 +93,7 @@ class Supervisor:
         self.exit_code: int | None = None
         self.log_tail: collections.deque[str] = collections.deque(maxlen=LOG_TAIL_LINES)
         self._tasks: set[asyncio.Task[None]] = set()
+        self._watcher: asyncio.Task[None] | None = None
         self._relays = 0
         self._lock = asyncio.Lock()
         """Start, stop, save and command each check, then await: one at a time, so two
@@ -116,7 +124,7 @@ class Supervisor:
             "port": self.port,
             "started_at": self.started_at,
             "exit_code": self.exit_code,
-            "log_tail": list(self.log_tail) if self.state == "crashed" else [],
+            "log_tail": _fitting(self.log_tail) if self.state == "crashed" else [],
         }
 
     def _alive(self) -> bool:
@@ -150,7 +158,7 @@ class Supervisor:
         self.state, self.exit_code = "starting", None
         self.multidata, self.started_at = outputs[0].name, datetime.now(UTC).isoformat()
         log.info("MultiServer started (pid %s) for %s", self.process.pid, outputs[0].name)
-        self._spawn(self._watch(self.process, logs / "server.log"))
+        self._watcher = self._spawn(self._watch(self.process, logs / "server.log"))
         return self.status()
 
     async def stop(self) -> dict[str, Any]:
@@ -172,7 +180,11 @@ class Supervisor:
                 with contextlib.suppress(ProcessLookupError):
                     os.killpg(process.pid, signal.SIGKILL)
                 await process.wait()
-        self.state = "stopped"
+        # Let _watch() see the exit while the state still says it was asked for: otherwise
+        # it could take a clean stop for a crash.
+        if self._watcher is not None:
+            await asyncio.wait({self._watcher}, timeout=WATCH_TIMEOUT)
+        self.state, self.exit_code = "stopped", process.returncode
         return self.status()
 
     async def save(self) -> dict[str, Any]:
@@ -209,15 +221,20 @@ class Supervisor:
         """Copy MultiServer's output to its log, notice when it is up, and when it exits."""
         assert process.stdout is not None  # noqa: S101 - started with stdout=PIPE
         with open(log_path, "ab") as log_file:  # noqa: ASYNC230 - small local writes
-            async for raw in process.stdout:
+            while raw := await _read_line(process.stdout):
                 log_file.write(raw)
                 log_file.flush()
+                if process is not self.process:  # a newer one was started
+                    continue
                 line = raw.decode("utf-8", "replace").rstrip()
-                self.log_tail.append(line)
+                self.log_tail.append(line[:MAX_TAIL_LINE])
                 if self.state == "starting" and READY_MARKER in line:
                     self.state = "running"
-        self.exit_code = await process.wait()
-        if process is self.process and self.state != "stopping":
+        exit_code = await process.wait()
+        if process is not self.process:
+            return
+        self.exit_code = exit_code
+        if self.state in ("starting", "running"):  # nobody asked it to stop
             if self.exit_code == 0 and any(IDLE_MARKER in line for line in self.log_tail):
                 log.info("MultiServer stopped itself after its idle time")
                 self.state = "idle"
@@ -244,15 +261,40 @@ class Supervisor:
         finally:
             writer.close()
 
-    def _spawn(self, coro: Any) -> None:
+    def _spawn(self, coro: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
         task = asyncio.create_task(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        return task
 
     async def shutdown(self) -> None:
         """The supervisor is stopping: save and stop MultiServer too."""
         if self._alive():
             await self.stop()
+
+
+async def _read_line(stream: asyncio.StreamReader) -> bytes:
+    """The next line, newline included; b"" at the end. A line longer than the stream's
+    buffer comes in pieces: nothing MultiServer prints may stop its output being read, or
+    it would block as soon as the pipe is full."""
+    try:
+        return await stream.readuntil(b"\n")
+    except asyncio.IncompleteReadError as exc:  # the last line, without a newline
+        return exc.partial
+    except asyncio.LimitOverrunError as exc:
+        return await stream.readexactly(exc.consumed)
+
+
+def _fitting(lines: Iterable[str]) -> list[str]:
+    """The last lines that fit in MAX_TAIL_BYTES as JSON, in order."""
+    kept: list[str] = []
+    room = MAX_TAIL_BYTES
+    for line in reversed(list(lines)):
+        room -= len(json.dumps(line)) + 1
+        if room < 0:
+            break
+        kept.append(line)
+    return kept[::-1]
 
 
 async def _pipe(

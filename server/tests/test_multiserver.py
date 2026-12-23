@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from apsui_server import supervisor as supervisor_module
+from apsui_server.protocol import MAX_MESSAGE_BYTES, encode
 from apsui_server.supervisor import Supervisor
 
 FAKE = """
@@ -37,6 +38,14 @@ for line in sys.stdin:
         print("Game saved", flush=True)
     elif command == "/exit":
         sys.exit(0)
+    elif command == "long":
+        print("x" * 300_000, flush=True)
+        print("after the long line", flush=True)
+    elif command == "fail":
+        for _ in range(40):
+            print("\u2603" * 5000, flush=True)
+        print("the reason", flush=True)
+        sys.exit(1)
 """
 
 
@@ -193,3 +202,45 @@ async def test_a_hung_server_is_terminated(
     await until(supervisor, "running")
     stopped = await supervisor.handle({"op": "stop"})
     assert stopped["state"] == "stopped" and stopped["exit_code"] != 0
+
+
+@sync
+async def test_a_clean_stop_never_reads_as_a_crash(make: Callable[..., Supervisor]) -> None:
+    supervisor = make()
+    for _ in range(5):
+        await supervisor.handle({"op": "start"})
+        await until(supervisor, "running")
+        stopped = await supervisor.handle({"op": "stop"})
+        assert (stopped["state"], stopped["exit_code"]) == ("stopped", 0)
+        await asyncio.sleep(0.05)  # anything still watching has had its say
+        assert supervisor.state == "stopped"
+
+
+@sync
+async def test_a_very_long_line_does_not_stop_the_output(
+    make: Callable[..., Supervisor], tmp_path: Path
+) -> None:
+    supervisor = make()
+    await supervisor.handle({"op": "start"})
+    await until(supervisor, "running")
+    await supervisor.handle({"op": "command", "text": "long"})
+    log = tmp_path / "game" / "logs" / "server.log"
+    for _ in range(200):
+        if "after the long line" in log.read_text():
+            break
+        await asyncio.sleep(0.02)
+    text = log.read_text()
+    assert "x" * 300_000 + "\nafter the long line\n" in text  # kept whole
+    stopped = await supervisor.handle({"op": "stop"})
+    assert (stopped["state"], stopped["exit_code"]) == ("stopped", 0)
+
+
+@sync
+async def test_the_last_output_fits_in_a_control_message(make: Callable[..., Supervisor]) -> None:
+    supervisor = make()
+    await supervisor.handle({"op": "start"})
+    await until(supervisor, "running")
+    await supervisor.handle({"op": "command", "text": "fail"})
+    status = await until(supervisor, "crashed")
+    assert status["log_tail"][-1] == "the reason"
+    assert len(encode(status)) < MAX_MESSAGE_BYTES
