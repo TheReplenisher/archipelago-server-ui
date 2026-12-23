@@ -6,13 +6,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from apsui_worker.protocol import JobError
+from apsui_worker.protocol import CANCEL_FILE, JobError, State
 from apworld_files import make_apworld
 from fastapi.testclient import TestClient
 from game_flow import accept_yaml, finish_with_zip, output_zip
 from worker_sim import worker_finishes
 
 from apsui.config import Settings
+from apsui.jobs import JobQueue
 from apsui.main import create_app
 
 
@@ -165,3 +166,41 @@ def test_a_job_that_cant_be_submitted_is_a_coded_503(
     assert game(client)["state"] == "locked"
     [entry] = client.get("/api/game/generations").json()
     assert (entry["status"], entry["error_code"]) == ("failed", "submit-failed")
+
+
+def generating(client: TestClient) -> None:
+    accept_yaml(client, "Knight")
+    client.post("/api/game/lock")
+    client.post("/api/game/generate")
+
+
+def test_a_queued_generation_is_cancelled_at_once(client: TestClient) -> None:
+    generating(client)
+    response = client.post("/api/game/generate/cancel")
+    assert (response.status_code, response.json()["error_code"]) == (200, "cancelled")
+    assert game(client)["state"] == "locked"
+    jobs: JobQueue = client.app.state.jobs  # type: ignore[attr-defined]
+    assert jobs.live_ids() == set()
+    assert client.post("/api/game/generate").status_code == 202  # and can start again
+
+
+def test_a_running_generation_is_cancelled_by_the_worker(client: TestClient) -> None:
+    generating(client)
+    dirs = client.app.state.jobs.dirs  # type: ignore[attr-defined]
+    [job_id] = dirs.ids(State.QUEUE)
+    dirs.path(State.QUEUE, job_id).rename(dirs.path(State.RUNNING, job_id))
+    response = client.post("/api/game/generate/cancel")
+    assert (response.status_code, response.json()["status"]) == (200, "running")
+    assert (dirs.path(State.RUNNING, job_id) / CANCEL_FILE).is_file()
+
+    dirs.path(State.RUNNING, job_id).rename(dirs.path(State.QUEUE, job_id))
+    # The log names the slot, as any generation's does: that doesn't put it at fault.
+    worker_finishes(client, {}, error=JobError("cancelled", "Cancelled by the admin", "Knight"))
+    [run] = client.get("/api/game/generations").json()
+    assert (run["status"], run["error_code"], run["culprits"]) == ("failed", "cancelled", [])
+    assert game(client)["state"] == "locked"
+
+
+def test_there_is_nothing_to_cancel_unless_generating(client: TestClient) -> None:
+    response = client.post("/api/game/generate/cancel")
+    assert (response.status_code, response.json()["detail"]["code"]) == (409, "not-generating")

@@ -8,6 +8,7 @@ the worker wrote is treated as untrusted: it runs apworld code.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import shutil
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from apsui_worker.protocol import (
+    CANCEL_FILE,
     DEFAULT_TIMEOUTS,
     INPUT_DIR,
     OUTPUT_DIR,
@@ -65,7 +67,11 @@ class JobQueue:
         params: Mapping[str, Any] | None = None,
         inputs: Mapping[str, bytes | Path] | None = None,
         timeout: float | None = None,
+        attach: Callable[[Job], None] | None = None,
     ) -> Job:
+        """Queue a job. `attach` records the job on the row it is for; it runs in the
+        transaction that stores the job, before the worker can see it, so a finished job
+        always finds its row."""
         job_id = new_job_id()
         tmp = self.dirs.path(State.TMP, job_id)
         (tmp / INPUT_DIR).mkdir(parents=True)
@@ -91,10 +97,42 @@ class JobQueue:
             raise
 
         job = Job(id=job_id, type=job_type, status="queued", submitted_at=datetime.now(UTC))
-        session.add(job)
-        session.commit()
-        os.rename(tmp, self.dirs.path(State.QUEUE, job_id))
+        try:
+            session.add(job)
+            session.flush()
+            if attach is not None:
+                attach(job)
+            session.commit()
+            os.rename(tmp, self.dirs.path(State.QUEUE, job_id))
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
         return job
+
+    def live_ids(self) -> set[str]:
+        """Every job still on its way. Read in the order jobs move, so one that moves
+        meanwhile isn't missed."""
+        states = (State.QUEUE, State.RUNNING, State.DONE)
+        return {job_id for state in states for job_id in self.dirs.ids(state)}
+
+    def cancel(self, session: Session, job_id: str) -> bool:
+        """Stop a job. True if it is gone already, its files deleted; False if the worker
+        has it, and will finish it as `cancelled` (or as whatever it got to first)."""
+        tmp = self.dirs.path(State.TMP, job_id)
+        try:
+            os.rename(self.dirs.path(State.QUEUE, job_id), tmp)
+        except FileNotFoundError:
+            with contextlib.suppress(FileNotFoundError):
+                (self.dirs.path(State.RUNNING, job_id) / CANCEL_FILE).touch()
+            if job_id in self.live_ids():
+                return False
+        shutil.rmtree(tmp, ignore_errors=True)
+        job = session.get(Job, job_id)
+        if job is not None:
+            job.status, job.finished_at = "error", datetime.now(UTC)
+            job.error_code, job.error_message = "cancelled", "Cancelled by the admin"
+            session.commit()
+        return True
 
     def collect(self, session: Session) -> list[Job]:
         """Record what the worker has started and finished. Returns the finished jobs."""

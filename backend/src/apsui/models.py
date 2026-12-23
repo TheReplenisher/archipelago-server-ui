@@ -131,7 +131,8 @@ class Apworld(Base):
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     size: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(16))
-    """checking, pending (waiting for the admin), approved (in the library) or rejected."""
+    """checking, pending (waiting for the admin), approved (in the library), rejected, or
+    removed (taken out of the library again)."""
     module: Mapped[str | None] = mapped_column(String(255))
     game: Mapped[str | None] = mapped_column(String(255))
     world_version: Mapped[str | None] = mapped_column(String(32))

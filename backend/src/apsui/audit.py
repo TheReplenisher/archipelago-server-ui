@@ -7,7 +7,8 @@ login routes themselves (failed logins too), and opening the spoiler log. The ac
 the route's endpoint, labelled in ACTIONS; the target comes from the path (`apworld 3`).
 A route can add facts with `note(request, ...)`; passwords never go in.
 
-Kept for 90 days, and at most 20 000 entries; older ones are pruned as new ones come.
+Kept for 90 days, and at most 20 000 entries, 2 000 of them refused logins; older ones are
+pruned as new ones come. Logins turned away by the rate limit aren't recorded.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import Request, Response
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from apsui.models import Admin, AuditEntry
@@ -28,6 +29,8 @@ log = logging.getLogger(__name__)
 
 KEEP_FOR = timedelta(days=90)
 KEEP_AT_MOST = 20_000
+KEEP_REFUSED = 2_000
+"""Of those, refused logins: anyone can cause them, so they mustn't push the rest out."""
 PRUNE_EVERY = 100
 """Prune once every this many entries, not on every write."""
 
@@ -42,6 +45,7 @@ ACTIONS: dict[str, str] = {
     "lock": "Locked uploads",
     "unlock": "Unlocked uploads",
     "generate": "Started generation",
+    "cancel_generation": "Cancelled the generation",
     "discard": "Discarded the output",
     "start_server": "Started the server",
     "stop_server": "Stopped the server",
@@ -60,6 +64,7 @@ ACTIONS: dict[str, str] = {
     "upload_apworld": "Uploaded an apworld",
     "approve_apworld": "Approved an apworld",
     "reject_apworld": "Rejected an apworld",
+    "remove_apworld": "Removed an apworld from the library",
     "override_world": "Changed a game's locked version",
     # settings
     "put_settings": "Changed settings",
@@ -73,6 +78,8 @@ ACTIONS: dict[str, str] = {
 
 LOGIN_ROUTES = frozenset({"setup", "login"})
 """Logged whether or not the admin was logged in: a refused login matters most."""
+UNCOUNTED = frozenset({422, 429})
+"""Answers to a login that never looked at the password: malformed, or over the limit."""
 AUDITED_READS = frozenset({"download_spoiler"})
 """GETs worth recording."""
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -127,8 +134,12 @@ def record(
 
 def prune(session: Session) -> None:
     session.execute(delete(AuditEntry).where(AuditEntry.at < datetime.now(UTC) - KEEP_FOR))
-    newest = session.scalar(select(func.max(AuditEntry.id))) or 0
-    session.execute(delete(AuditEntry).where(AuditEntry.id <= newest - KEEP_AT_MOST))
+    refused = AuditEntry.actor.is_(None)
+    ids = select(AuditEntry.id).order_by(AuditEntry.id.desc()).limit(1)
+    if oldest := session.scalar(ids.where(refused).offset(KEEP_REFUSED)):
+        session.execute(delete(AuditEntry).where(refused, AuditEntry.id <= oldest))
+    if oldest := session.scalar(ids.offset(KEEP_AT_MOST)):
+        session.execute(delete(AuditEntry).where(AuditEntry.id <= oldest))
 
 
 def _target(path_params: dict[str, Any]) -> str | None:
@@ -152,7 +163,10 @@ async def middleware(
     if name is None or not path.startswith("/api/") or path.startswith("/api/slot"):
         return response
     admin: Admin | None = getattr(request.state, "admin", None)
-    if not (name in LOGIN_ROUTES and path.startswith("/api/admin/")):
+    if name in LOGIN_ROUTES and path.startswith("/api/admin/"):
+        if admin is None and response.status_code in UNCOUNTED:
+            return response
+    else:
         if admin is None:
             return response
         if request.method in SAFE_METHODS and name not in AUDITED_READS:

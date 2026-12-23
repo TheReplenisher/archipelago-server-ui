@@ -11,7 +11,7 @@ from apsui_server.protocol import ControlError
 from sqlalchemy.orm import Session
 
 from apsui import host_settings
-from apsui.apworlds import library_path
+from apsui.apworlds import label, library_path
 from apsui.config import Settings
 from apsui.lifecycle import Action, GameState, TransitionError, apply, current_game
 from apsui.models import Game
@@ -33,10 +33,14 @@ def prepare_worlds(session: Session, settings: Settings, game: Game) -> None:
     shutil.rmtree(worlds, ignore_errors=True)
     worlds.mkdir(parents=True)
     for lock in locks(session, game.id):
-        if lock.apworld is not None:
-            shutil.copyfile(
-                library_path(settings, lock.apworld), worlds / f"{lock.apworld.module}.apworld"
-            )
+        if lock.apworld is None:
+            continue
+        source = library_path(settings, lock.apworld)
+        try:
+            shutil.copyfile(source, worlds / f"{lock.apworld.module}.apworld")
+        except FileNotFoundError as exc:
+            message = f"{label(lock.apworld)} is missing from the apworld library"
+            raise HostingError("apworld-missing", message) from exc
 
 
 async def _ask(

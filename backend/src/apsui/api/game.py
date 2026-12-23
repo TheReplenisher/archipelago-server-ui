@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from apsui import hosting, patches, spoiler
 from apsui.archives import is_empty
 from apsui.db import get_session
-from apsui.generation import GenerationError, discard_output, start, summary
+from apsui.generation import GenerationError, cancel, discard_output, start, summary
 from apsui.lifecycle import Action, GameState, TransitionError, allowed_actions, apply, current_game
 from apsui.models import Game, Generation
 from apsui.uploads import unsettled_count
@@ -117,6 +117,17 @@ def generate(request: Request, session: SessionDep) -> GenerationOut:
     and GET /api/game/generations for the result."""
     try:
         generation = start(session, request.app.state.jobs, request.app.state.settings)
+    except GenerationError as exc:
+        raise _generation_error(exc) from exc
+    return GenerationOut.model_validate(summary(session, generation))
+
+
+@router.post("/generate/cancel")
+def cancel_generation(request: Request, session: SessionDep) -> GenerationOut:
+    """Stop the generation under way and return to Locked. A job already running takes a
+    moment to end: poll GET /api/game."""
+    try:
+        generation = cancel(session, request.app.state.jobs)
     except GenerationError as exc:
         raise _generation_error(exc) from exc
     return GenerationOut.model_validate(summary(session, generation))

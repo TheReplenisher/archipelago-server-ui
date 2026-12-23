@@ -1,11 +1,13 @@
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
 
 from apsui_worker.main import claim_next, process_one, recover, run
 from apsui_worker.protocol import (
+    CANCEL_FILE,
     LOG_FILE,
     RESULT_FILE,
     SPEC_FILE,
@@ -140,7 +142,7 @@ def test_heartbeat_continues_while_a_job_runs(
 ) -> None:
     import apsui_worker.runner
 
-    monkeypatch.setattr(apsui_worker.runner, "HEARTBEAT_INTERVAL", 0.1)
+    monkeypatch.setattr(apsui_worker.runner, "CHECK_INTERVAL", 0.1)
     beats: list[float] = []
     enqueue(dirs, "ping", {"sleep": 0.6})
     job_id = claim_next(dirs)
@@ -176,3 +178,14 @@ def test_json_files_follow_the_umask(tmp_path: Path) -> None:
     )
     subprocess.run([sys.executable, "-c", script, str(target)], check=True)  # noqa: S603
     assert target.stat().st_mode & 0o777 == 0o660
+
+
+def test_a_cancelled_job_is_stopped(dirs: JobDirs) -> None:
+    job_id = enqueue(dirs, "ping", {"sleep": 30})
+    (dirs.path(State.QUEUE, job_id) / CANCEL_FILE).touch()  # it travels with the job
+    started = time.monotonic()
+    process_one(dirs, AP_DIR, max_timeout=60)
+    assert time.monotonic() - started < 10
+    res = result(dirs, job_id)
+    assert res.status == "error"
+    assert res.error is not None and res.error.code == "cancelled"

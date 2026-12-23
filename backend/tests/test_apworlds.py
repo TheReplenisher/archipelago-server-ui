@@ -18,6 +18,7 @@ from apsui_worker.protocol import (
 )
 from apworld_files import MANIFEST, make_apworld
 from fastapi.testclient import TestClient
+from game_flow import accept_yaml
 
 from apsui.config import Settings
 from apsui.jobs import JobQueue
@@ -201,3 +202,43 @@ def test_the_same_file_is_only_taken_once(client: TestClient) -> None:
 def test_an_unknown_apworld_is_404(client: TestClient) -> None:
     assert client.get("/api/apworlds/99").status_code == 404
     assert client.post("/api/apworlds/99/approve").status_code == 404
+
+
+def in_library(client: TestClient) -> int:
+    apworld_id: int = upload(client)["id"]
+    worker_finishes(client, loaded())
+    assert client.post(f"/api/apworlds/{apworld_id}/approve").status_code == 200
+    return apworld_id
+
+
+def test_an_apworld_can_be_taken_out_of_the_library(client: TestClient, settings: Settings) -> None:
+    apworld_id = in_library(client)
+    response = client.delete(f"/api/apworlds/{apworld_id}")
+    assert (response.status_code, response.json()["status"]) == (200, "removed")
+    assert not list(settings.library_dir.iterdir())
+    assert client.get("/api/player/library").json()["apworlds"] == []
+    assert client.delete(f"/api/apworlds/{apworld_id}").status_code == 409
+    assert upload(client)["status"] == "checking"  # the same file can come back
+
+
+def test_an_apworld_the_game_uses_stays_in_the_library(
+    client: TestClient, settings: Settings
+) -> None:
+    apworld_id = in_library(client)
+    accept_yaml(client, "Knight", game="Sample Game", apworld_ids=[apworld_id])
+    response = client.delete(f"/api/apworlds/{apworld_id}")
+    assert (response.status_code, response.json()["detail"]["code"]) == (409, "in-use")
+    assert list(settings.library_dir.iterdir())
+
+
+def test_an_archive_restores_after_its_apworld_left_the_library(
+    client: TestClient, settings: Settings
+) -> None:
+    apworld_id = in_library(client)
+    accept_yaml(client, "Knight", game="Sample Game", apworld_ids=[apworld_id])
+    archived = client.get("/api/game").json()["id"]
+    assert client.post("/api/game/archive").status_code == 200
+    assert client.delete(f"/api/apworlds/{apworld_id}").status_code == 200
+    assert client.post(f"/api/archives/{archived}/restore", json={}).status_code == 200
+    assert [p.name for p in settings.library_dir.iterdir()]
+    assert client.get("/api/worlds").json()[0]["apworld_id"] == apworld_id

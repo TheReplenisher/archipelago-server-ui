@@ -13,6 +13,7 @@ from apsui.apworlds import (
     approve,
     detail,
     reject,
+    remove,
     submit_apworld,
     summary,
 )
@@ -35,7 +36,8 @@ class ApworldOut(BaseModel):
     short_hash: str
     size: int
     status: str
-    """checking, pending (waiting for the admin), approved (in the library) or rejected."""
+    """checking, pending (waiting for the admin), approved (in the library), rejected or
+    removed (from the library)."""
     replaces_builtin: str | None
     """The built-in world's version, when this apworld would replace it."""
     error_code: str | None
@@ -122,6 +124,18 @@ def reject_apworld(request: Request, apworld_id: int, session: SessionDep) -> Ap
     """Turn down a pending apworld. The record stays, as part of the upload log."""
     try:
         apworld = reject(session, request.app.state.settings, apworld_id)
+    except ApworldError as exc:
+        raise _error(exc) from exc
+    audit.note(request, game=apworld.game, filename=apworld.filename, sha256=apworld.sha256)
+    return ApworldOut.model_validate(summary(apworld))
+
+
+@router.delete("/apworlds/{apworld_id}")
+def remove_apworld(request: Request, apworld_id: int, session: SessionDep) -> ApworldOut:
+    """Take an approved apworld out of the library. 409 `in-use` while the current game
+    uses it."""
+    try:
+        apworld = remove(session, request.app.state.settings, apworld_id)
     except ApworldError as exc:
         raise _error(exc) from exc
     audit.note(request, game=apworld.game, filename=apworld.filename, sha256=apworld.sha256)

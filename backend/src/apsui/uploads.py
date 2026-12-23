@@ -13,6 +13,7 @@ it (cancel(): rejected, so a fixed file has to be uploaded).
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import shutil
@@ -133,19 +134,36 @@ def submit_yaml(
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
     session.commit()
-    _check(session, jobs, settings, upload, data)
+    _check(session, jobs, settings, upload)
     return upload
 
 
-def _check(
-    session: Session, jobs: JobQueue, settings: Settings, upload: Upload, data: bytes
-) -> None:
-    inputs: dict[str, bytes | Path] = {"upload.yaml": data}
-    inputs |= job_inputs(session, settings, upload)
-    params = host_settings.validate_params(host_settings.load(session, settings))
-    job = jobs.submit(session, "validate-yaml", params=params, inputs=inputs)
-    upload.job_id = job.id
-    session.commit()
+def _check(session: Session, jobs: JobQueue, settings: Settings, upload: Upload) -> None:
+    """Send the waiting file to the worker. If that fails the upload is rejected, so it
+    can't stay pending for ever and keep the game from being locked."""
+
+    def attach(job: Job) -> None:
+        upload.job_id = job.id
+
+    try:
+        inputs: dict[str, bytes | Path] = {"upload.yaml": pending_path(settings, upload)}
+        inputs |= job_inputs(session, settings, upload)
+        params = host_settings.validate_params(host_settings.load(session, settings))
+        jobs.submit(session, "validate-yaml", params=params, inputs=inputs, attach=attach)
+    except Exception as exc:
+        log.exception("submitting the check of upload %s failed", upload.id)
+        session.rollback()
+        message = "The check couldn't be started; upload the file again"
+        interrupt(settings, upload, "submit-failed", message)
+        session.commit()
+        raise UploadError("submit-failed", message, 503) from exc
+
+
+def interrupt(settings: Settings, upload: Upload, code: str, message: str) -> None:
+    """Reject an upload whose check will never finish. The caller commits."""
+    upload.status, upload.error_code, upload.error_message = "rejected", code, message
+    upload.checked_at = datetime.now(UTC)
+    pending_path(settings, upload).unlink(missing_ok=True)
 
 
 def finish_yaml(session: Session, job: Job, _job_dir: Path, *, settings: Settings) -> None:
@@ -157,12 +175,15 @@ def finish_yaml(session: Session, job: Job, _job_dir: Path, *, settings: Setting
     upload.checked_at = datetime.now(UTC)
     try:
         _finish(session, upload, job, settings)
+        session.commit()
     except Exception:
         log.exception("finishing upload %s failed", upload.id)
-        upload.slots.clear()
-        upload.status, upload.error_code = "rejected", "store-failed"
-        upload.error_message = "The file couldn't be stored; see the server log"
-        pending_path(settings, upload).unlink(missing_ok=True)
+        session.rollback()
+        interrupt(
+            settings, upload, "store-failed", "The file couldn't be stored; see the server log"
+        )
+        with contextlib.suppress(OSError):
+            accepted_path(settings, upload).unlink()
 
 
 def _finish(session: Session, upload: Upload, job: Job, settings: Settings) -> None:
@@ -340,7 +361,7 @@ def rename(
     upload.status, upload.checked_at = "pending", None
     upload.sha256, upload.size = hashlib.sha256(edited).hexdigest(), len(edited)
     session.commit()
-    _check(session, jobs, settings, upload, edited)
+    _check(session, jobs, settings, upload)
     return upload
 
 
@@ -396,7 +417,9 @@ def override_version(
         resubmit.append(upload)
     session.commit()
     for upload in resubmit:
-        _check(session, jobs, settings, upload, pending_path(settings, upload).read_bytes())
+        # One that can't be checked is rejected, and listed as having to upload again.
+        with contextlib.suppress(UploadError):
+            _check(session, jobs, settings, upload)
     return found
 
 
