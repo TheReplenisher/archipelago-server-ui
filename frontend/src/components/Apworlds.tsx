@@ -1,16 +1,20 @@
-import { Alert, Badge, Button, Card, FileButton, Group, Stack, Table, Text } from '@mantine/core'
+import { Alert, Badge, Button, Card, Group, Stack, Table, Text } from '@mantine/core'
 import { IconUpload } from '@tabler/icons-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { usePolled } from '../hooks/usePolled'
 import { ErrorCode } from './ErrorCode'
+import { FilePicker } from './FilePicker'
 import { ReviewApworldModal } from './ReviewApworldModal'
 import { listApworlds, uploadApworld, type Apworld, type ApworldStatus } from '../api/client'
 import { UploadedBy } from './UploadedBy'
+import { uploadEach } from './uploadEach'
 
 const statusColor: Record<ApworldStatus, string> = {
   checking: 'blue',
   pending: 'orange',
   approved: 'green',
   rejected: 'red',
+  removed: 'gray',
 }
 
 const statusLabel: Partial<Record<ApworldStatus, string>> = {
@@ -19,44 +23,38 @@ const statusLabel: Partial<Record<ApworldStatus, string>> = {
 }
 
 const POLL_MS = 1000
+/** While nothing is being checked: players upload too. */
+const IDLE_MS = 10_000
 
 /** Custom apworlds: upload, the approval queue, and the library. */
 export function Apworlds() {
   const [apworlds, setApworlds] = useState<Apworld[]>([])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [version, setVersion] = useState(0) // bump to reload the list
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [reviewing, setReviewing] = useState<Apworld | null>(null)
 
-  useEffect(() => {
-    const controller = new AbortController()
-    listApworlds(controller.signal)
-      .then(setApworlds)
-      .catch((e: unknown) => {
-        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : String(e))
-      })
-    return () => controller.abort()
-  }, [version])
-
-  // While the worker import-tests a file, poll until it is done.
+  // Often while the worker import-tests a file, until it is done.
   const checking = apworlds.some((a) => a.status === 'checking')
-  useEffect(() => {
-    if (!checking) return
-    const timer = setInterval(() => setVersion((v) => v + 1), POLL_MS)
-    return () => clearInterval(timer)
-  }, [checking])
+  const reload = usePolled(
+    (signal) =>
+      listApworlds(signal)
+        .then((found) => {
+          setApworlds(found)
+          setLoadError(null)
+        })
+        .catch((e: unknown) => {
+          if (!signal.aborted) setLoadError(e instanceof Error ? e.message : String(e))
+        }),
+    checking ? POLL_MS : IDLE_MS,
+  )
 
-  const upload = async (file: File) => {
+  const upload = async (files: File[]) => {
     setBusy(true)
     setError(null)
-    try {
-      await uploadApworld(file)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setBusy(false)
-      setVersion((v) => v + 1)
-    }
+    setError(await uploadEach(files, uploadApworld))
+    setBusy(false)
+    reload()
   }
 
   const waiting = apworlds.filter((a) => a.status === 'pending').length
@@ -72,7 +70,7 @@ export function Apworlds() {
             </Badge>
           )}
         </Group>
-        <FileButton onChange={(file) => file && upload(file)} accept=".apworld">
+        <FilePicker onPick={upload} accept=".apworld" multiple>
           {(props) => (
             <Button
               {...props}
@@ -83,12 +81,13 @@ export function Apworlds() {
               Upload apworld
             </Button>
           )}
-        </FileButton>
+        </FilePicker>
         {error && (
-          <Alert color="red" title="Upload failed">
+          <Alert color="red" title="Upload failed" style={{ whiteSpace: 'pre-line' }}>
             {error}
           </Alert>
         )}
+        {loadError && <Alert color="red">{loadError}</Alert>}
         {apworlds.length > 0 && (
           <Table.ScrollContainer minWidth={420}>
             <Table verticalSpacing="xs">
@@ -151,7 +150,7 @@ export function Apworlds() {
           onClose={() => setReviewing(null)}
           onDone={() => {
             setReviewing(null)
-            setVersion((v) => v + 1)
+            reload()
           }}
         />
       )}

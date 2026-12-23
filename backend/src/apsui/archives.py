@@ -444,6 +444,14 @@ def _clear_game_dir(settings: Settings) -> None:
     the game-specific parts of ap/ are rebuilt at every start."""
     root = settings.game_dir
     root.mkdir(parents=True, exist_ok=True)
+    left: list[str] = []
+
+    def leave_unremovable(_func: Any, path: str, exc: BaseException) -> None:
+        """Denied, or a folder still holding something denied: leave it."""
+        if not isinstance(exc, OSError):
+            raise exc
+        left.append(path)
+
     for entry in os.scandir(root):
         path = Path(entry.path)
         if not entry.is_dir(follow_symlinks=False):
@@ -451,14 +459,10 @@ def _clear_game_dir(settings: Settings) -> None:
         elif entry.name in GAME_PARTS:
             shutil.rmtree(path)
         else:
-            shutil.rmtree(path, onexc=_leave_unremovable)
-
-
-def _leave_unremovable(func: Any, path: str, exc: BaseException) -> None:
-    """Denied, or a folder still holding something denied: leave it."""
-    if not isinstance(exc, OSError):
-        raise exc
-    log.warning("Left %s in the game folder: %s", path, exc)
+            shutil.rmtree(path, onexc=leave_unremovable)
+    if left:  # expected in an LXC, every time: one line, not one per file
+        log.info("Left %s of Archipelago's own files in the game folder", len(left))
+        log.debug("Left in the game folder: %s", left)
 
 
 def _copy_files(source: Path, dest: Path) -> None:

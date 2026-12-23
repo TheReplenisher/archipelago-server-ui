@@ -12,14 +12,38 @@ from __future__ import annotations
 
 import os
 import runpy
+import shutil
 import sys
 from pathlib import Path
+from typing import Any
+
+DEFAULT_FOLDERS = ("Players", "data/sprites", "data/lua")
+"""What Archipelago copies into its user folder each time it starts (Utils.user_path)."""
+
+
+def skip_default_files(archipelago_dir: Path, user_dir: Path) -> None:
+    """Keep Archipelago from copying its default files into the user folder.
+
+    MultiServer has no use for them, and the copies keep the originals' extended attributes.
+    With SELinux that includes a label only this container may use, so the container that
+    replaces it in an update couldn't copy over them, and MultiServer didn't start."""
+    skipped = {(archipelago_dir / f, user_dir / f) for f in DEFAULT_FOLDERS}
+    copytree = shutil.copytree
+
+    def copy_other_folders(src: Any, dst: Any, *args: Any, **kwargs: Any) -> Any:
+        if (Path(src), Path(dst)) in skipped:
+            return dst
+        return copytree(src, dst, *args, **kwargs)
+
+    shutil.copytree = copy_other_folders
 
 
 def main() -> None:
     archipelago_dir = Path(sys.argv[1])
     sys.path.insert(0, str(archipelago_dir))
-    custom = Path(os.environ["XDG_DATA_HOME"]) / "Archipelago" / "worlds"
+    user_dir = Path(os.environ["XDG_DATA_HOME"]) / "Archipelago"
+    skip_default_files(archipelago_dir, user_dir)
+    custom = user_dir / "worlds"
     if any(custom.glob("*.apworld")):
         from apsui_worker.builtin_worlds import load_worlds
 

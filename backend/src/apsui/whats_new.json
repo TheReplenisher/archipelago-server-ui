@@ -1,0 +1,22 @@
+{
+  "version": "0.1.0-alpha.2.3",
+  "date": "2026-12-23",
+  "notes": [
+    "Admin login: the first person to open Admin sets the password. Forgotten it? apsui-admin set-password, from a shell on the host.",
+    "Players can upload their own YAMLs and apworlds from the Player tab, and follow, fix or withdraw them. Turn it off with Anyone can upload in Settings.",
+    "Players can download their own patch file and watch a server feed.",
+    "Backups: make, download, upload and restore them. One that fails now says why.",
+    "An audit log of everything the admin does.",
+    "Change the version of a game's world after it is locked; every YAML that uses it is checked again.",
+    "Cancel a generation that is taking too long.",
+    "Take an apworld you no longer want out of the library.",
+    "Upload several YAMLs at once, and upload a corrected file again under the same name.",
+    "After the host restarts, Start server brings the game back from its save.",
+    "The admin and player pages keep themselves up to date.",
+    "Fixed: uploads and generations that could stay stuck after a restart or a full disk.",
+    "Fixed: a very long line of server output could freeze the game server.",
+    "Fixed: on systems with SELinux, such as Fedora, the game server couldn't start after an update of the Docker install.",
+    "Fixed: a normal Stop could be shown as a crash.",
+    "Fixed: times were shown in UTC instead of your own time zone."
+  ]
+}

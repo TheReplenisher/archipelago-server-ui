@@ -6,12 +6,11 @@ custom apworlds (all checked before they're accepted), the admin generates and r
 the server from a console with command assistance, players follow their own slot's
 items and hints, and finished games are archived.
 
-> **Status: Alpha 1 (`v0.1.0-alpha.1`).** The admin runs a game end to end: upload and
-> check YAMLs and apworlds, generate, start, save and stop the server, send it commands from
-> the console, watch its output in the server feed, change its settings, and archive and
-> restore games, and players follow their own slot. Player uploads and an admin login come
-> in Alpha 2. See [DESIGN.md](DESIGN.md) for the plan and [ROADMAP.md](ROADMAP.md) for what
-> comes when.
+> **Status: alpha.** The latest release is Alpha 1 (`v0.1.0-alpha.1`); Alpha 2 is being
+> tested. It adds the admin login, player uploads, backups and an audit log to running a game
+> end to end: checking YAMLs and apworlds, generating, hosting, the console and server feed,
+> archives, and each player's view of their slot. **Health → What's new** lists what changed.
+> See [DESIGN.md](DESIGN.md) for the plan and [ROADMAP.md](ROADMAP.md) for what comes when.
 
 **Unofficial.** This project is not affiliated with or endorsed by the Archipelago project.
 
@@ -109,21 +108,26 @@ docker compose exec web apsui-admin set-password   # Docker Compose
 apsui-admin set-password                           # LXC, as root
 ```
 
+From the Proxmox host instead: `pct exec <id> -- /usr/local/bin/apsui-admin set-password`.
+
 Everything else is on the **Admin** tab.
 
 1. **Custom games:** upload their `.apworld` files under **Apworlds**. Each is inspected
    and test-imported in the worker, then waits for your approval. Only approve worlds
-   from sources you trust: an apworld is Python code.
-2. **Player YAMLs:** upload each player's YAML. Each is checked by Archipelago in the
-   worker; a rejected file shows a short error, and its error code opens the full
-   detail in the **Upload log**.
+   from sources you trust: an apworld is Python code. **Details → Remove from the library**
+   takes one out again, unless the current game uses it.
+2. **Player YAMLs:** upload the players' YAMLs, several at once if you like. Each is checked
+   by Archipelago in the worker; a rejected file shows a short error, and its error code
+   opens the full detail in the **Upload log**.
 3. **Lock uploads**, then **Generate**. If generation fails, the game goes back to
-   Locked and the card shows which YAML Archipelago blamed.
+   Locked and the card shows which YAML Archipelago blamed. **Cancel generation** stops one
+   that takes too long.
 4. **Start server.** Players connect their Archipelago client to `<host>:38281` with
    their slot name. If their game needs a patch file, download it from the
    **Current game** card and send it to them.
 5. **Save** writes the save file without stopping; **Stop server** saves and shuts down,
-   and **Start server** resumes from the save.
+   and **Start server** resumes from the save. After the host restarts, the game waits for
+   you to press **Start server**.
 6. While the server runs, the **console** sends a line to MultiServer's own console: pick
    a **Command** and fill in its arguments (players, items and locations are searchable
    lists from the game), or type any `/command`, or a message to every player. The up
@@ -226,7 +230,8 @@ and **Restore** put one back, for example on a new install. Restoring replaces e
 but your admin password and the audit log, and makes a backup of the current state first.
 Stop the server before restoring.
 
-Make a backup before every upgrade.
+Make a backup before every upgrade. Alpha 1 has no Backups tab: stop it, and copy the
+stack's volumes (Compose) or `/var/lib/apsui` (LXC) instead.
 
 ## Upgrade
 
@@ -237,16 +242,28 @@ docker compose pull
 docker compose up -d
 ```
 
-In an LXC, run the install script again (`bash install.sh`, or `--ref <tag>`). It refuses
-while a game is running or generating, builds everything before stopping the services,
+In an LXC, **download the install script again**, then run it (`--ref <tag>` for a given
+version):
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/TheReplenisher/archipelago-server-ui/main/lxc/install.sh
+bash install.sh
+```
+
+An old copy of the script installs an old set of files: Alpha 1's, for one, leaves out the
+`apsui-admin` command. It refuses while a game is running or generating, builds everything before stopping the services,
 and puts the previous install back if the upgrade fails. `/var/lib/apsui` and
 `/etc/apsui/apsui.env` are kept.
 
 Database migrations run when the web service starts. Your data lives in the stack's
 volumes (database, apworld library and archives; job queue; current game; control
-socket), which an upgrade keeps. The default image tag, `edge`, is the latest build of
-`main`; once releases exist, pin one with `APSUI_IMAGE` (for example
-`ghcr.io/thereplenisher/archipelago-server-ui:0.1.0-alpha.1`).
+socket), which an upgrade keeps.
+
+**Which version you get:** the default image tag, `edge`, is the latest build of `main`. Set
+`APSUI_IMAGE` for another: `ghcr.io/thereplenisher/archipelago-server-ui:0.1.0-alpha.1` stays
+on one release, and `…:next` is the upcoming release while it is still being tested (in an
+LXC, `--ref v0.1.0-alpha.1` and `--ref next`). Don't go back from `next` to an older version
+with the same data: restore a backup from before instead.
 
 ## Uninstall
 

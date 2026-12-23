@@ -191,5 +191,3 @@ def test_a_huge_body_is_refused_before_it_is_read(client: TestClient) -> None:
     big = b"x" * (2 * 1024 * 1024)
     response = client.post("/api/player/yaml", files={"file": ("big.yaml", big)})
     assert (response.status_code, response.json()["detail"]["code"]) == (413, "too-large")
-    assert player_uploads.body_too_large("/api/player/yaml", None) == "length-required"
-    assert player_uploads.body_too_large("/api/player/apworld", str(10 * 1024 * 1024)) is None

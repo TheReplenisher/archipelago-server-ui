@@ -242,9 +242,41 @@ def list_backups(settings: Settings) -> list[BackupFile]:
     return found
 
 
-def making(settings: Settings) -> bool:
+@dataclass
+class Run:
+    """The backup being made, and how the last one failed, for the Backups page."""
+
+    making: bool = False
+    error: str | None = None
+
+
+def failure(exc: Exception) -> str:
+    """Why a backup couldn't be made, in a few words."""
+    if isinstance(exc, OSError) and exc.strerror:
+        return exc.strerror
+    return "see the server log"
+
+
+def clean_up(settings: Settings) -> None:
+    """At startup: delete what an interrupted backup, upload or restore left behind.
+    Finished backups are never touched."""
     folder = backups_dir(settings)
-    return folder.is_dir() and any(folder.glob(".*.partial"))
+    if folder.is_dir():
+        for pattern in (".*.partial", ".*.db"):
+            for path in folder.glob(pattern):
+                path.unlink(missing_ok=True)
+        shutil.rmtree(incoming_dir(settings), ignore_errors=True)
+    staging = _staging(settings)
+    if staging.exists():
+        log.error(
+            "A restore was interrupted. Restore the backup again, or the one made just "
+            "before it (its name ends in before-restore)."
+        )
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def _staging(settings: Settings) -> Path:
+    return settings.data_dir / ".restore"
 
 
 def delete(settings: Settings, name: str) -> None:
@@ -331,7 +363,7 @@ def restore(engine: Engine, settings: Settings, name: str) -> dict[str, Any]:
         raise BackupError("newer-backup", "This backup is from a newer version of the app")
 
     create(engine, settings, include_archives=False, label="before-restore")
-    staging = settings.data_dir / ".restore"
+    staging = _staging(settings)
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True)
     try:

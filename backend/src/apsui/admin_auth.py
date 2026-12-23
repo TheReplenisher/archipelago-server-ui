@@ -213,12 +213,11 @@ def authenticate(session: Session, token: str | None) -> Admin | None:
     if found is None:
         return None
     now = datetime.now(UTC)
-    last_seen, created = _aware(found.last_seen_at), _aware(found.created_at)
-    if now - last_seen > SESSION_IDLE or now - created > SESSION_MAX:
+    if now - found.last_seen_at > SESSION_IDLE or now - found.created_at > SESSION_MAX:
         session.delete(found)
         session.commit()
         return None
-    if now - last_seen > TOUCH_EVERY:
+    if now - found.last_seen_at > TOUCH_EVERY:
         found.last_seen_at = now
         session.commit()
     return session.get(Admin, found.admin_id)
@@ -232,8 +231,3 @@ def logout(session: Session, token: str | None) -> None:
 
 def _key(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
-
-
-def _aware(moment: datetime) -> datetime:
-    """SQLite hands back naive datetimes; they were stored in UTC."""
-    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)

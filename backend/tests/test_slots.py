@@ -22,8 +22,10 @@ from game_flow import accept_yaml, finish_with_zip
 from test_hosting import FAKE_MULTISERVER
 from websockets.asyncio.server import ServerConnection, unix_serve
 
+from apsui.ap_client import Item, Tracker
 from apsui.config import Settings
 from apsui.main import create_app
+from apsui.slots import snapshot
 
 PASSWORD = "room pw"  # noqa: S105 - a test room
 GAMES = {
@@ -347,3 +349,12 @@ def test_the_player_feed_shows_what_everyone_sees_and_no_hints(client: TestClien
     ]
     assert entry["parts"][2]["flags"] == 1
     assert client.get("/api/slot/feed", params={"after": body["last"]}).json()["entries"] == []
+
+
+def test_an_item_the_admin_sent_is_from_the_server() -> None:
+    """MultiServer gives the console's /send as player 0, location -1."""
+    tracker = Tracker(Path("unused"), "Knight", "", "0.6.8")
+    tracker.slot, tracker.games = 1, {1: "APQuest"}
+    tracker.received = [Item(item=5, location=-1, player=0, flags=0)]
+    [received] = snapshot(tracker, None, "enabled")["received"]
+    assert (received["player"], received["location"]) == ("Server", "Sent by the server")

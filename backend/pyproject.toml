@@ -1,6 +1,6 @@
 [project]
 name = "apsui"
-version = "0.1.0a1"
+version = "0"  # the app's version is in backend/src/apsui/whats_new.json
 description = "Web service for Archipelago Server UI: UI, API, auth, lifecycle and logs."
 license = "MIT"
 requires-python = ">=3.12"

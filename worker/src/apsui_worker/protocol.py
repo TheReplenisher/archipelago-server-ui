@@ -33,6 +33,8 @@ RESULT_FILE = "result.json"
 LOG_FILE = "log.txt"
 INPUT_DIR = "input"
 OUTPUT_DIR = "output"
+CANCEL_FILE = "cancel"
+"""The web service puts it in a running job's folder to have the worker stop the job."""
 
 HEARTBEAT_FILE = "worker.heartbeat"
 """In the jobs root. The worker touches it every few seconds, also while a job runs."""

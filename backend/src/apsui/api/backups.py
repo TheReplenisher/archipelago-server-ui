@@ -43,6 +43,8 @@ class BackupList(BaseModel):
     backups: list[BackupOut]
     making: bool
     """A backup is being made right now."""
+    error: str | None
+    """Why the last one couldn't be made; null once one has worked."""
     total_size: int
 
 
@@ -61,13 +63,19 @@ def _out(found: backups.BackupFile) -> BackupOut:
     )
 
 
+def _run(request: Request) -> backups.Run:
+    run: backups.Run = request.app.state.backup_run
+    return run
+
+
 @router.get("")
 def list_backups(request: Request) -> BackupList:
     settings: Settings = request.app.state.settings
     found = backups.list_backups(settings)
     return BackupList(
         backups=[_out(b) for b in found],
-        making=backups.making(settings),
+        making=_run(request).making,
+        error=_run(request).error,
         total_size=sum(b.size for b in found),
     )
 
@@ -81,19 +89,23 @@ class CreateIn(BaseModel):
 async def create_backup(body: CreateIn, request: Request) -> dict[str, bool]:
     """Make a backup in the background; GET /api/backups shows it once it's done."""
     settings: Settings = request.app.state.settings
-    if backups.making(settings):
+    run = _run(request)
+    if run.making:
         raise _error(backups.BackupError("busy", "A backup is already being made"))
     audit.note(request, archives=body.archives)
     engine = request.app.state.engine
+    run.making, run.error = True, None
 
     async def make() -> None:
         try:
             await asyncio.to_thread(backups.create, engine, settings, body.archives)
-        except Exception:
+        except Exception as exc:
             log.exception("making a backup failed")
+            run.error = backups.failure(exc)
+        finally:
+            run.making = False
 
     request.app.state.backup_task = asyncio.create_task(make())
-    await asyncio.sleep(0)  # let it start, so the list says it is being made
     return {"ok": True}
 
 
@@ -163,6 +175,8 @@ async def restore_backup(name: str, request: Request, session: SessionDep) -> di
     busy = bool(jobs.dirs.ids(State.QUEUE) or jobs.dirs.ids(State.RUNNING))
     audit.note(request, name=name)
     try:
+        if _run(request).making:  # it would hold half of each state
+            raise backups.BackupError("busy", "Wait for the backup being made to finish")
         backups.check_can_restore(session, busy)
         session.close()
         request.app.state.maintenance = True

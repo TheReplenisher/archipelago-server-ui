@@ -157,7 +157,7 @@ def _outcome(status: str, code: str | None, message: str | None) -> dict[str, An
     if status in ("accepted", "approved"):
         return check("Result", OK, status.capitalize())
     if status == "removed":
-        return check("Result", OK, "Accepted, then removed by the admin")
+        return check("Result", OK, "Accepted, then removed")
     if status == "rejected":
         return check("Result", FAILED, f"{code}: {message}" if code else "Rejected")
     return check("Result", WAITING, status)

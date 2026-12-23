@@ -15,10 +15,11 @@ import {
   Title,
 } from '@mantine/core'
 import { IconPlugConnectedX } from '@tabler/icons-react'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { MyPatches } from '../components/MyPatches'
 import { PlayerFeed } from '../components/PlayerFeed'
 import { PlayerUploads } from '../components/PlayerUploads'
+import { usePolled } from '../hooks/usePolled'
 import {
   ApiError,
   getPlayerGame,
@@ -33,6 +34,7 @@ import {
 } from '../api/client'
 
 const POLL_MS = 3000
+const GAME_MS = 10_000
 
 type Screen = 'loading' | 'login' | 'stopped' | 'view'
 
@@ -76,7 +78,9 @@ function Stopped({ onRetry }: { onRetry?: () => void }) {
         <IconPlugConnectedX size={40} stroke={1.5} />
         <Title order={3}>The server is stopped</Title>
         <Text c="dimmed" ta="center">
-          Please reach out to your admin. This page picks up again as soon as the server is back.
+          {onRetry
+            ? 'Please reach out to your admin, and log in once the server is back.'
+            : 'Please reach out to your admin. This page picks up again as soon as the server is back.'}
         </Text>
         {onRetry && (
           <Button variant="subtle" onClick={onRetry}>
@@ -334,13 +338,13 @@ function SlotPanels({ view, onLogout }: { view: SlotView; onLogout: () => void }
 /** A player's own slot (DESIGN.md §6): log in, then follow items, locations and hints. */
 export function PlayerPage() {
   const [game, setGame] = useState<PlayerGame | null>(null)
-  useEffect(() => {
-    const controller = new AbortController()
-    getPlayerGame(controller.signal)
-      .then(setGame)
-      .catch(() => undefined)
-    return () => controller.abort()
-  }, [])
+  usePolled(
+    (signal) =>
+      getPlayerGame(signal)
+        .then(setGame)
+        .catch(() => undefined),
+    GAME_MS,
+  )
   return (
     <Stack maw={960}>
       <Title order={2}>Player</Title>
@@ -363,35 +367,34 @@ function SlotSection() {
   const [view, setView] = useState<SlotView | null>(null)
   const [loggedIn, setLoggedIn] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [version, setVersion] = useState(0)
 
-  useEffect(() => {
-    const controller = new AbortController()
-    getSlotView(controller.signal)
-      .then((v) => {
-        setView(v)
-        setLoggedIn(true)
-        setError(null)
-        setScreen('view')
-      })
-      .catch((e: unknown) => {
-        if (controller.signal.aborted) return
-        if (e instanceof ApiError && e.status === 401) {
-          setLoggedIn(false)
-          setScreen('login')
-        } else if (e instanceof ApiError && e.status === 503) setScreen('stopped')
-        else setError(e instanceof Error ? e.message : String(e))
-      })
-    return () => controller.abort()
-  }, [version])
-
-  // Keep the view current, and notice when a stopped server is back.
-  const polling = screen === 'view' || (screen === 'stopped' && loggedIn)
-  useEffect(() => {
-    if (!polling) return
-    const timer = setInterval(() => setVersion((v) => v + 1), POLL_MS)
-    return () => clearInterval(timer)
-  }, [polling])
+  // Keep the view current, and notice when a stopped server is back. Without a login there
+  // is nothing to follow.
+  const waiting = screen === 'login' || (screen === 'stopped' && !loggedIn)
+  const reload = usePolled(
+    (signal) =>
+      getSlotView(signal)
+        .then((v) => {
+          if (signal.aborted) return
+          setView(v)
+          setLoggedIn(true)
+          setError(null)
+          setScreen('view')
+        })
+        .catch((e: unknown) => {
+          if (signal.aborted) return
+          if (e instanceof ApiError && e.status === 401) {
+            setLoggedIn(false)
+            setError(null)
+            setScreen('login')
+          } else if (e instanceof ApiError && e.status === 503) {
+            setLoggedIn(true) // the login is checked first: it is still good
+            setError(null)
+            setScreen('stopped')
+          } else setError(e instanceof Error ? e.message : String(e))
+        }),
+    waiting ? null : POLL_MS,
+  )
 
   const logout = async () => {
     await slotLogout().catch(() => undefined)
@@ -404,9 +407,7 @@ function SlotSection() {
     <Stack>
       {error && <Alert color="red">{error}</Alert>}
       {screen === 'loading' && <Loader size="sm" />}
-      {screen === 'login' && (
-        <Login onLoggedIn={() => setVersion((v) => v + 1)} onStopped={() => setScreen('stopped')} />
-      )}
+      {screen === 'login' && <Login onLoggedIn={reload} onStopped={() => setScreen('stopped')} />}
       {screen === 'stopped' && (
         <Stopped onRetry={loggedIn ? undefined : () => setScreen('login')} />
       )}

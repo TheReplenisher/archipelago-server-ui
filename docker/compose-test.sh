@@ -80,6 +80,35 @@ assert job is not None and job.status == "ok", (job.status if job else None, job
 print("ping job: ok")
 PY
 
+echo "--- a running job is stopped when web asks, across the two containers"
+compose exec -T web python - "$scale" <<'PY'
+import sys, time
+from apsui_worker.protocol import State
+from apsui.config import get_settings
+from apsui.db import make_engine, make_sessionmaker
+from apsui.jobs import JobQueue
+from apsui.models import Job
+
+settings, scale = get_settings(), int(sys.argv[1])
+sessions = make_sessionmaker(make_engine(settings.database_url))
+jobs = JobQueue(settings.resolved_jobs_dir)
+with sessions() as session:
+    job_id = jobs.submit(session, "ping", params={"sleep": 60 * scale}).id
+    for _ in range(100 * scale):
+        if job_id in jobs.dirs.ids(State.RUNNING):
+            break
+        time.sleep(0.1)
+    assert jobs.cancel(session, job_id) is False, "the worker never had it"
+for _ in range(40 * scale):  # far less than the job would take
+    with sessions() as session:
+        job = session.get(Job, job_id)
+        if job.status not in ("queued", "running"):
+            break
+    time.sleep(0.5)
+assert (job.status, job.error_code) == ("error", "cancelled"), (job.status, job.error_code)
+print("stopping a job: ok")
+PY
+
 echo "--- apworlds: inspected by web, import-tested by the worker (real AP), approved"
 base="http://127.0.0.1:$APSUI_WEB_PORT/api"
 wait_checked() {
@@ -213,7 +242,22 @@ echo "upload log: ok"
 echo "--- generation: lock, then real AP generates; the server service sees the output"
 custom=$(curl -fsS "$base/uploads" | python3 -c 'import json,sys; print(next(u["id"] for u in json.load(sys.stdin) if u["filename"] == "game-unknown__custom-world.yaml"))')
 curl -fsS -X DELETE "$base/uploads/$custom" >/dev/null  # the sample world is a stub
+# No slot uses that world now, so it can leave the library; the replacement is still in use.
+curl -fsS -X DELETE "$base/apworlds/$id" | grep -q '"status":"removed"' \
+    || { echo "removing an unused apworld failed"; exit 1; }
+[ "$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE "$base/apworlds/$apquest")" = 409 ] \
+    || { echo "an apworld in use could be removed"; exit 1; }
 curl -fsS -X POST "$base/game/lock" | grep -q '"state":"locked"' || { echo "lock failed"; exit 1; }
+curl -fsS -X POST "$base/game/generate" >/dev/null
+# At once: this small game is done in two or three seconds, and a finished one is kept.
+curl -fsS -X POST "$base/game/generate/cancel" >/dev/null || { echo "cancel failed"; exit 1; }
+for _ in $(seq $((20 * scale))); do
+    curl -fsS "$base/game" | grep -q '"state":"locked"' && break
+    sleep 1
+done
+curl -fsS "$base/game/generations" | grep -q '"error_code":"cancelled"' \
+    || { echo "not cancelled: $(curl -fsS "$base/game/generations")"; exit 1; }
+echo "cancel: ok"
 curl -fsS -X POST "$base/game/generate" >/dev/null
 for _ in $(seq $((180 * scale))); do
     curl -fsS "$base/game" | grep -q '"state":"generating"' || break
@@ -407,6 +451,44 @@ assert cheat and cheat[-1]["type"] == "Notice", f
 assert "Confetti Cannon" in cheat[-1]["parts"][0]["text"], cheat[-1]
 assert not any(e["type"] in ("Hint", "Tutorial", "CommandResult") for e in f["entries"]), f
 print("player feed:", len(f["entries"]), "entries")' || { echo "player feed wrong"; exit 1; }
+
+echo "--- a chat message longer than the supervisor's buffer doesn't stall the server"
+py server <<'PY' || { echo "couldn't send the long message"; exit 1; }
+import asyncio, json, websockets
+async def main():
+    async with websockets.connect("ws://127.0.0.1:38281", max_size=None) as ws:
+        await ws.recv()
+        await ws.send(json.dumps([{
+            "cmd": "Connect", "password": "compose pw", "game": "", "name": "Alice", "uuid": "t",
+            "version": {"major": 0, "minor": 6, "build": 8, "class": "Version"},
+            "items_handling": 0, "tags": ["TextOnly"], "slot_data": False}]))
+        while not any(m["cmd"] == "Connected" for m in json.loads(await ws.recv())):
+            pass
+        for text in ("x" * 200_000, "after the long one"):
+            await ws.send(json.dumps([{"cmd": "Say", "text": text}]))
+        await asyncio.sleep(2)
+asyncio.run(main())
+PY
+py server <<'PY' || { echo "the server's output stopped at a long line"; exit 1; }
+log = open("/data/game/logs/server.log").read()
+assert "x" * 200_000 in log and "after the long one" in log, log[-500:]
+PY
+
+echo "--- the server container is replaced mid-game, as an update does: Start resumes it"
+# A new container, not a restart: with SELinux, it can't use files labelled for the old one.
+compose up -d --force-recreate --no-deps -t 30 server >/dev/null 2>&1
+for _ in $(seq $((30 * scale))); do
+    curl -fsS "$base/server" | grep -q '"state":"stopped"' && break
+    sleep 1
+done
+curl -fsS "$base/game" | grep -q '"state":"running"' || { echo "the game isn't Running"; exit 1; }
+curl -fsS -X POST "$base/game/start" >/dev/null || { echo "resuming after a restart failed"; exit 1; }
+for _ in $(seq $((90 * scale))); do
+    curl -fsS "$base/server" | grep -q '"state":"running"' && break
+    sleep 1
+done
+curl -fsS "$base/server" | grep -q '"state":"running"' || { echo "not resumed"; exit 1; }
+echo "replaced: ok"
 curl -fsS -X POST "$base/game/stop" | grep -q '"state":"generated"' || { echo "stop failed"; exit 1; }
 [ "$(curl -sS -o /dev/null -w '%{http_code}' -b "$jar" "$base/slot")" = 503 ] \
     || { echo "slot view while stopped isn't 503"; exit 1; }

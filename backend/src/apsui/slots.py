@@ -289,6 +289,8 @@ def snapshot(
         return names(game).locations.get(code, f"Location {code}")
 
     def player(slot: int) -> str:
+        if slot == 0:  # AP's own number for the server, e.g. the console's /send
+            return "Server"
         return tracker.players.get(slot, f"Player {slot}")
 
     own = tracker.game

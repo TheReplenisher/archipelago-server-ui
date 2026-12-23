@@ -28,7 +28,8 @@ from apsui import host_settings
 from apsui.apworld_inspect import MAX_APWORLD_BYTES, InspectionError, inspect_apworld
 from apsui.config import Settings
 from apsui.jobs import JobQueue
-from apsui.models import Apworld, Job
+from apsui.lifecycle import current_game
+from apsui.models import Apworld, Job, Upload, WorldLock
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +39,7 @@ __all__ = [
     "approve",
     "detail",
     "reject",
+    "remove",
     "submit_apworld",
     "summary",
 ]
@@ -133,14 +135,24 @@ def submit_apworld(
     path.write_bytes(data)
     session.commit()
 
-    job = jobs.submit(
-        session,
-        "test-apworld",
-        params={"module": found.module, "game": found.game},
-        inputs={f"{found.module}.apworld": data},
-    )
-    apworld.job_id = job.id
-    session.commit()
+    def attach(job: Job) -> None:
+        apworld.job_id = job.id
+
+    try:
+        jobs.submit(
+            session,
+            "test-apworld",
+            params={"module": found.module, "game": found.game},
+            inputs={f"{found.module}.apworld": data},
+            attach=attach,
+        )
+    except Exception as exc:
+        session.rollback()  # first: after a failed flush, even apworld.id can't be read
+        log.exception("submitting the import test of apworld %s failed", apworld.id)
+        message = "The import test couldn't be started; upload the file again"
+        interrupt(settings, apworld, "submit-failed", message)
+        session.commit()
+        raise ApworldError("submit-failed", message, 503) from exc
     return apworld
 
 
@@ -153,9 +165,11 @@ def finish_apworld(session: Session, job: Job, _job_dir: Path, *, settings: Sett
     apworld.checked_at = datetime.now(UTC)
     try:
         _finish(session, apworld, job, settings)
+        session.commit()
     except Exception:
+        session.rollback()
         log.exception("finishing apworld %s failed", apworld.id)
-        _reject(
+        interrupt(
             settings, apworld, "store-failed", "The file couldn't be stored; see the server log"
         )
 
@@ -196,6 +210,12 @@ def _reject(settings: Settings, apworld: Apworld, code: str, message: str) -> No
     pending_path(settings, apworld).unlink(missing_ok=True)
 
 
+def interrupt(settings: Settings, apworld: Apworld, code: str, message: str) -> None:
+    """Reject an apworld whose import test will never finish. The caller commits."""
+    apworld.checked_at = datetime.now(UTC)
+    _reject(settings, apworld, code, message)
+
+
 def _approve(settings: Settings, apworld: Apworld) -> None:
     target = library_path(settings, apworld)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -226,6 +246,42 @@ def reject(session: Session, settings: Settings, apworld_id: int) -> Apworld:
     _reject(settings, apworld, "rejected-by-admin", "Turned down by the admin")
     session.commit()
     return apworld
+
+
+def remove(session: Session, settings: Settings, apworld_id: int) -> Apworld:
+    """Take an approved apworld out of the library: nothing can pick it any more. Refused
+    while the current game uses it. Archives hold their own copies, so they still restore;
+    the record stays, as part of the upload log."""
+    apworld = session.get(Apworld, apworld_id)
+    if apworld is None:
+        raise ApworldError("not-found", "No such apworld", 404)
+    if apworld.status != "approved":
+        raise ApworldError("not-in-library", "This apworld isn't in the library", 409)
+    if _in_use(session, apworld):
+        raise ApworldError(
+            "in-use", "The current game uses this apworld; change its version first", 409
+        )
+    apworld.status, apworld.decided_at = "removed", datetime.now(UTC)
+    session.commit()
+    library_path(settings, apworld).unlink(missing_ok=True)
+    return apworld
+
+
+def _in_use(session: Session, apworld: Apworld) -> bool:
+    """The current game is locked to it, or one of its uploads is being checked with it.
+    Any record of the same file counts: the library keeps files by hash, and a restored game
+    can be locked to an earlier record of a file that was removed and uploaded again."""
+    game = current_game(session)
+    same_file = set(session.scalars(select(Apworld.id).where(Apworld.sha256 == apworld.sha256)))
+    locked = session.scalars(
+        select(WorldLock).where(WorldLock.game_id == game.id, WorldLock.apworld_id.in_(same_file))
+    ).first()
+    waiting = session.scalars(
+        select(Upload).where(
+            Upload.game_id == game.id, Upload.status.in_(("pending", "needs-name"))
+        )
+    )
+    return locked is not None or any(same_file & set((u.worlds or {}).values()) for u in waiting)
 
 
 def label(apworld: Apworld) -> str:

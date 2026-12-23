@@ -5,7 +5,6 @@ import {
   Button,
   Card,
   Checkbox,
-  FileButton,
   Group,
   Loader,
   Modal,
@@ -16,7 +15,9 @@ import {
   Title,
 } from '@mantine/core'
 import { IconDownload, IconUpload } from '@tabler/icons-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { FilePicker } from '../components/FilePicker'
+import { usePolled } from '../hooks/usePolled'
 import {
   backupUrl,
   createBackup,
@@ -29,6 +30,7 @@ import {
 } from '../api/client'
 
 const POLL_MS = 1500
+const IDLE_MS = 15_000
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -100,25 +102,20 @@ export function BackupsPage() {
   const [restoring, setRestoring] = useState<Backup | null>(null)
   const [deleting, setDeleting] = useState<Backup | null>(null)
   const [progress, setProgress] = useState<number | null>(null)
-  const [version, setVersion] = useState(0)
-  const reload = () => setVersion((v) => v + 1)
-
-  useEffect(() => {
-    const controller = new AbortController()
-    listBackups(controller.signal)
-      .then(setList)
-      .catch((e: unknown) => {
-        if (!controller.signal.aborted) setError(message(e))
-      })
-    return () => controller.abort()
-  }, [version])
-
+  const [loadError, setLoadError] = useState<string | null>(null)
   const making = list?.making ?? false
-  useEffect(() => {
-    if (!making) return
-    const timer = setInterval(() => setVersion((v) => v + 1), POLL_MS)
-    return () => clearInterval(timer)
-  }, [making])
+  const reload = usePolled(
+    (signal) =>
+      listBackups(signal)
+        .then((found) => {
+          setList(found)
+          setLoadError(null)
+        })
+        .catch((e: unknown) => {
+          if (!signal.aborted) setLoadError(message(e))
+        }),
+    making ? POLL_MS : IDLE_MS,
+  )
 
   const act = async (action: () => Promise<unknown>, done?: string) => {
     setError(null)
@@ -161,7 +158,7 @@ export function BackupsPage() {
             checked={archives}
             onChange={(e) => setArchives(e.currentTarget.checked)}
           />
-          <FileButton onChange={(file) => file && upload(file)} accept=".zip,application/zip">
+          <FilePicker onPick={([file]) => upload(file)} accept=".zip,application/zip">
             {(props) => (
               <Button
                 {...props}
@@ -172,7 +169,7 @@ export function BackupsPage() {
                 Upload a backup
               </Button>
             )}
-          </FileButton>
+          </FilePicker>
         </Group>
         {making && (
           <Text size="sm" c="blue" mt="xs">
@@ -181,9 +178,15 @@ export function BackupsPage() {
         )}
         {progress !== null && <Progress value={progress * 100} mt="sm" aria-label="Uploading" />}
       </Card>
+      {list?.error && !making && (
+        <Alert color="red" title="The last backup couldn't be made">
+          {list.error}
+        </Alert>
+      )}
       {notice && <Alert color="green">{notice}</Alert>}
       {error && <Alert color="red">{error}</Alert>}
-      {!list && !error && <Loader size="sm" />}
+      {loadError && <Alert color="red">{loadError}</Alert>}
+      {!list && !loadError && <Loader size="sm" />}
       {list && list.backups.length === 0 && <Text c="dimmed">No backups yet.</Text>}
       {list && list.backups.length > 0 && (
         <Table.ScrollContainer minWidth={640}>

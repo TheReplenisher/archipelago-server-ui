@@ -1,8 +1,9 @@
 # Archipelago Server UI — Design
 
-> **Status:** design draft for **Alpha 1**. Only the project skeleton is built so far.
+> **Status:** Alpha 1 is released, and Alpha 2 is built and being tested.
 > What is planned for later is in [ROADMAP.md](ROADMAP.md); the work itself is tracked
-> as GitHub issues, one milestone per release stage.
+> as GitHub issues, one milestone per release stage. How changes reach a release:
+> [docs/releasing.md](docs/releasing.md).
 
 ## 1. What this is
 
@@ -274,6 +275,16 @@ Open ──► Locked ──► Generating ──► Generated ──► Running
   returns to Locked.
 - **Discard output** (Generated → Locked) deletes the output, so the admin can change
   uploads or generate again.
+- **Cancel** (Generating → Locked): a job still queued is dropped; for one the worker has, the
+  web service puts a `cancel` file in the job's folder, and the worker, which looks every
+  second, kills the job. It is recorded as a failed run with the code `cancelled`.
+
+**Nothing waits for ever:** an upload being checked, an apworld being tested and a generation
+all end when their worker job is collected. If the job can't be queued (a full disk), they are
+rejected or failed at once with `submit-failed`. A game's state and its generation run are
+committed together, so neither is ever without the other. If it was lost while the web service was down,
+they are settled as `interrupted` when it starts (`apsui/recovery.py`); jobs still queued,
+running or waiting to be collected carry on.
 
 ## 4. Uploads and validation
 
@@ -383,6 +394,9 @@ Decided while building it (#21):
 - When uploading a YAML, the player picks which library version their game uses.
 - **A new game defaults to the official built-in world.** A custom apworld from an
   earlier game is never reused automatically.
+- **The admin can take one out again** (its status becomes `removed`), unless the current game
+  is locked to it or an upload is waiting on it. Archives hold their own copies, so they still
+  restore; the same file can be uploaded and approved again.
 
 ### Version locking
 
@@ -477,9 +491,10 @@ Decided with conne (2026-10-18) and while building it:
   shown too, since a new one has to differ.
 - **Limits per client address:** 30 YAMLs per 10 minutes, 5 apworlds per hour; and at most
   10 players' apworlds checking or waiting for the admin at once (`too-many-waiting`).
-- **Request size is checked before the body is read** (`Content-Length`: 65 MB for an
-  apworld, 1 MB for the rest; 411 without one), since Starlette would otherwise spool a
-  whole upload to disk first and these routes are open to anyone.
+- **Request size is checked before the body is read,** on every API route
+  (`apsui/body_limits.py`: 65 MB for an apworld, 17 MB for a piece of a backup, 1 MB for the
+  rest; 411 without a `Content-Length`). FastAPI parses a body before it checks the login,
+  and Starlette spools uploads to disk, so anyone could otherwise fill the memory or disk.
 - **The admin's lists mark players' files** (`player`, with the address on hover), and the
   upload log records who and from where.
 
@@ -492,6 +507,15 @@ Decided with conne (2026-10-18) and while building it:
   server that hasn't exited after 30 seconds is terminated, then killed. So no
   Archipelago connection is needed for these; the relay socket for the observer feed and
   slot logins comes with #27 and #30.
+- **After a restart of the host or the server service,** the game is still Running but
+  MultiServer isn't up. The Admin tab says so and Start resumes it from the save, as after a
+  crash or an idle stop (#97). It doesn't start by itself.
+- **MultiServer starts without Archipelago's default files** (`Players`, sprites, Lua
+  scripts), which Archipelago copies into its user folder at every start. It has no use for
+  them, and with SELinux the copies carry a label only the container that made them may use:
+  the one that replaced it in an update couldn't write over them, and MultiServer crashed.
+- **The supervisor reads MultiServer's output whatever its shape:** a line longer than its
+  buffer is read in pieces, since MultiServer would block on a full pipe if reading stopped.
 - **MultiServer is started with `--host 0.0.0.0`** and the game port, on the one
   `AP_<seed>.zip` in `/data/game/output/`. The save file is written beside it, so
   Discard output also discards the save.
@@ -776,7 +800,8 @@ Decided while building it (#30):
     ends every session: the way back in after a forgotten password, or from someone who
     claimed the install first. Shell access to the host already means access to app.db.
   - **Everything but the player pages needs it:** every API route except `/api/health`,
-    `/api/slot/*` and `/api/admin/{session,setup,login,logout}` goes through
+    `/api/whats-new`, `/api/player/*`, `/api/slot/*` and
+    `/api/admin/{session,setup,login,logout}` goes through
     `require_admin`; the server feed's WebSocket is closed with 1008 without it. Admin,
     Settings and Health show the setup or the login until the admin is logged in, and go
     back to the login when a request finds the session gone.
@@ -803,7 +828,9 @@ Decided while building it (#30):
     which settings changed and from what to what), the HTTP status, and the client
     address. **Never a password:** settings record `password: changed`, and a console
     `/option password …` is stored as `••••`.
-  - **Kept 90 days, at most 20 000 entries**, pruned as new ones are written.
+  - **Kept 90 days, at most 20 000 entries**, pruned as new ones are written. At most 2 000
+    of them are refused logins, and logins turned away by the rate limit aren't recorded:
+    anyone can cause those, so they mustn't push the admin's own actions out.
   - **The Audit log tab** lists them newest first, 50 at a time, filtered by action,
     refused or failed only, or text in the target and detail.
 - **Health page (Alpha 1):** whether each service is up, ports, disk use, the AP version,
@@ -822,7 +849,9 @@ Decided while building it (#30):
     game's `yamls/`, `output/` and `logs/`, and the archives unless the admin leaves them
     out. `backup.json` lists each file's size and SHA-256 and the app, Archipelago and
     database versions. Only regular files are copied, never through a symlink.
-  - **Made in the background,** kept until deleted, downloadable. A backup file is
+  - **Made in the background,** kept until deleted, downloadable. One that fails says why on
+    the Backups tab; what an interrupted one leaves behind is cleared at the next start. No
+    restore starts while one is being made. A backup file is
     uploaded in pieces of up to 16 MB (8 MB from the page), so a reverse proxy's body
     limit doesn't matter, then checked before it is listed.
   - **Restore** refuses while the server runs, a generation is under way, or the worker

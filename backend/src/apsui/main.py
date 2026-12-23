@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
-from apsui import __version__, audit, migrate
+from apsui import __version__, audit, backups, body_limits, migrate
 from apsui.admin_auth import LoginLimiter
 from apsui.api import router as api_router
 from apsui.apworlds import finish_apworld
@@ -15,7 +15,8 @@ from apsui.config import Settings, get_settings
 from apsui.db import make_engine, make_sessionmaker
 from apsui.generation import finish_generation
 from apsui.jobs import JobQueue
-from apsui.player_uploads import UploadLimiter, body_too_large
+from apsui.player_uploads import UploadLimiter
+from apsui.recovery import recover
 from apsui.same_origin import SameOriginGuard
 from apsui.slots import SlotViews
 from apsui.spa import SPAStaticFiles
@@ -41,6 +42,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         jobs.on_finished["test-apworld"] = functools.partial(finish_apworld, settings=settings)
         jobs.on_finished["generate"] = functools.partial(finish_generation, settings=settings)
         app.state.jobs = jobs
+        backups.clean_up(settings)
+        with sessionmaker() as session:
+            recover(session, jobs, settings)
 
         async def collect_jobs() -> None:
             def collect_once() -> None:
@@ -70,22 +74,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.admin_logins = LoginLimiter()
     app.state.player_uploads = UploadLimiter()
     app.state.maintenance = False
+    app.state.backup_run = backups.Run()
 
     @app.middleware("http")
     async def maintenance(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        """While a restore replaces the data, the API answers 503 (#38)."""
+        """While a restore replaces the data, the API answers 503 (#38). An oversized body
+        is refused before it is read."""
         path = request.url.path
         if app.state.maintenance and path.startswith("/api/") and path != "/api/health":
             detail = {"code": "restoring", "message": "A backup is being restored"}
             return JSONResponse({"detail": detail}, status_code=503)
-        if path.startswith("/api/player/") and request.method == "POST":
-            refused = body_too_large(path, request.headers.get("content-length"))
-            if refused:
-                status = 411 if refused == "length-required" else 413
-                detail = {"code": refused, "message": "That upload is too large"}
-                return JSONResponse({"detail": detail}, status_code=status)
+        if path.startswith("/api/") and (refused := body_limits.refusal(path, request.headers)):
+            status, code, message = refused
+            return JSONResponse({"detail": {"code": code, "message": message}}, status_code=status)
         return await call_next(request)
 
     app.middleware("http")(audit.middleware)
