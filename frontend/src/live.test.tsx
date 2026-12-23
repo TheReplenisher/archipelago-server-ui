@@ -153,6 +153,22 @@ describe('the current game', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/game/start', expect.anything())
   })
 
+  it('says a crashed server is starting again, or that it gave up', async () => {
+    let resume = 'auto'
+    const status = { reachable: true, state: 'crashed', port: 38281, multidata: null }
+    stubApi({
+      '/game': () => json(game('running', ['stop'])),
+      '/server': () => json({ ...status, exit_code: 1, log_tail: ['boom'], resume }),
+    })
+    const { unmount } = renderRoute('/admin')
+    expect(await screen.findByText('Starting it again from the save…')).toBeInTheDocument()
+    unmount()
+    resume = 'gave-up'
+    renderRoute('/admin')
+    expect(await screen.findByText(/It kept failing/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start server' })).toBeInTheDocument()
+  })
+
   it('cancels a generation', async () => {
     let cancelled = false
     stubApi({

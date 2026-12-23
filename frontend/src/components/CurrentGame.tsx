@@ -45,6 +45,14 @@ const actionLabels: Record<GameAction, string> = {
   stop: 'Stop server',
 }
 
+/** What happens next to a server that is down. */
+function resumeText(server: ServerStatus): string {
+  if (server.resume === 'auto') return 'Starting it again from the save…'
+  if (server.resume === 'gave-up')
+    return 'It kept failing, so it stays down until you press Start, which resumes the game from its save.'
+  return 'Start resumes the game from its save.'
+}
+
 /** What MultiServer is doing, while the game is Running. */
 function ServerLine({ server }: { server: ServerStatus }) {
   if (!server.reachable)
@@ -63,13 +71,15 @@ function ServerLine({ server }: { server: ServerStatus }) {
   if (server.state === 'stopped')
     return (
       <Text size="sm" c="orange">
-        The server isn't up: it was restarted, or the host was. Start resumes the game from its
-        save.
+        The server isn't up: it was restarted, or the host was. {resumeText(server)}
       </Text>
     )
   if (server.state === 'crashed')
     return (
       <Alert color="red" title={`The server stopped unexpectedly (exit code ${server.exit_code})`}>
+        <Text size="sm" mb="xs">
+          {resumeText(server)}
+        </Text>
         <Code block mah={200} style={{ overflow: 'auto' }}>
           {server.log_tail.join('\n')}
         </Code>
@@ -193,7 +203,10 @@ export function CurrentGame({ onChanged }: { onChanged?: () => void }) {
 
   // Often while generating, or while the server comes up or goes down, until it settles.
   const settling =
-    game?.state === 'generating' || server?.state === 'starting' || server?.state === 'stopping'
+    game?.state === 'generating' ||
+    server?.state === 'starting' ||
+    server?.state === 'stopping' ||
+    server?.resume === 'auto'
   const reload = usePolled(
     (signal) =>
       Promise.all([getGame(signal), listGenerations(signal)])

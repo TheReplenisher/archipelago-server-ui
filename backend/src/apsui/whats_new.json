@@ -1,5 +1,5 @@
 {
-  "version": "0.1.0-alpha.2.3",
+  "version": "0.1.0-alpha.2.4",
   "date": "2026-12-23",
   "notes": [
     "Admin login: the first person to open Admin sets the password. Forgotten it? apsui-admin set-password, from a shell on the host.",
@@ -11,7 +11,7 @@
     "Cancel a generation that is taking too long.",
     "Take an apworld you no longer want out of the library.",
     "Upload several YAMLs at once, and upload a corrected file again under the same name.",
-    "After the host restarts, Start server brings the game back from its save.",
+    "A running game starts again by itself after a crash or a restart of the host. Turn it off with Start again by itself in Settings.",
     "The admin and player pages keep themselves up to date.",
     "Fixed: uploads and generations that could stay stuck after a restart or a full disk.",
     "Fixed: a very long line of server output could freeze the game server.",

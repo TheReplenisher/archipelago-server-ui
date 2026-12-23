@@ -126,8 +126,10 @@ Everything else is on the **Admin** tab.
    their slot name. If their game needs a patch file, download it from the
    **Current game** card and send it to them.
 5. **Save** writes the save file without stopping; **Stop server** saves and shuts down,
-   and **Start server** resumes from the save. After the host restarts, the game waits for
-   you to press **Start server**.
+   and **Start server** resumes from the save. After a crash or a restart of the host, a
+   running game starts again by itself, from its last save; turn off **Start again by
+   itself** in Settings if you'd rather press **Start server**. If it crashes three times in
+   a row, it waits for you.
 6. While the server runs, the **console** sends a line to MultiServer's own console: pick
    a **Command** and fill in its arguments (players, items and locations are searchable
    lists from the game), or type any `/command`, or a message to every player. The up

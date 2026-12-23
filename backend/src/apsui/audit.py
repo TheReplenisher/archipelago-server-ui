@@ -50,6 +50,7 @@ ACTIONS: dict[str, str] = {
     "start_server": "Started the server",
     "stop_server": "Stopped the server",
     "save_server": "Saved the server",
+    "auto_resume": "Server started again by itself",
     "send_command": "Sent a console command",
     "download_spoiler": "Opened the spoiler log",
     # archives

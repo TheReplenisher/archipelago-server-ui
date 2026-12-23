@@ -78,6 +78,10 @@ async def start(session: Session, settings: Settings) -> Game:
     # The supervisor refuses a second start while one MultiServer is alive (#94).
     await _ask(settings, "start")
     if game.state == GameState.RUNNING:
+        session.refresh(game)
+        if game.state != GameState.RUNNING:  # stopped or archived while this was starting it
+            await _ask(settings, "stop", STOP_TIMEOUT)
+            raise HostingError("not-running", "The game was stopped meanwhile")
         return game
     try:
         return apply(session, game, Action.START)

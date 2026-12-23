@@ -264,7 +264,8 @@ class AuditEntry(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
     actor: Mapped[str | None] = mapped_column(String(64))
-    """The admin's username; `shell` for apsui-admin; None for a failed login."""
+    """The admin's username; `shell` for apsui-admin; `automatic` for what the app does by
+    itself; None for a failed login."""
     action: Mapped[str] = mapped_column(String(64), index=True)
     target: Mapped[str | None] = mapped_column(String(255))
     """What it acted on, e.g. `apworld 3`."""

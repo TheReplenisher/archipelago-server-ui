@@ -508,8 +508,13 @@ Decided with conne (2026-10-18) and while building it:
   Archipelago connection is needed for these; the relay socket for the observer feed and
   slot logins comes with #27 and #30.
 - **After a restart of the host or the server service,** the game is still Running but
-  MultiServer isn't up. The Admin tab says so and Start resumes it from the save, as after a
-  crash or an idle stop (#97). It doesn't start by itself.
+  MultiServer isn't up. **It starts again by itself** from the save (`apsui/keeper.py`), as it
+  does after a crash, unless the admin turns off *Start again by itself* (conne's decision,
+  2026-12-23: a setting, on by default). The web service checks every 5 seconds. A server
+  that stopped when idle stays stopped, since the admin asked for that. The second and third
+  tries wait 15 and 60 seconds; after three it stays down until the admin presses Start, and
+  ten minutes up clears the count. Each try is in the audit log, by `automatic`. Start on the
+  Admin tab always works too (#97).
 - **MultiServer starts without Archipelago's default files** (`Players`, sprites, Lua
   scripts), which Archipelago copies into its user folder at every start. It has no use for
   them, and with SELinux the copies carry a label only the container that made them may use:

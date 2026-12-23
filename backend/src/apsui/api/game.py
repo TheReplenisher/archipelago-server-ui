@@ -160,6 +160,7 @@ def _hosting_error(exc: hosting.HostingError) -> HTTPException:
 async def start_server(request: Request, session: SessionDep) -> GameOut:
     """Start the live server on the generated game (Generated → Running). It reports
     `starting` until MultiServer is up; see GET /api/server."""
+    request.app.state.keeper.reset()  # the admin's own Start: it may try again by itself
     try:
         return game_out(await hosting.start(session, request.app.state.settings), session)
     except hosting.HostingError as exc:

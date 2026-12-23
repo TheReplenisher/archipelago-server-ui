@@ -74,6 +74,7 @@ class HostSettings(BaseModel):
     disable_item_cheat: bool = True
     compatibility: Literal[0, 2] = 2
     auto_shutdown: int = Field(default=0, ge=0, le=7 * 24 * 3600)
+    auto_resume: bool = True
     # Generation
     spoiler: Literal[0, 1, 2, 3] = 3
     race: bool = False
@@ -101,8 +102,9 @@ class FieldInfo:
     help: str
     group: Literal["server", "generation", "uploads", "archives", "advanced"]
     kind: Literal["text", "password", "number", "bool", "choice", "multi"]
-    applies: Literal["live", "start", "generation", "upload", "archive"]
-    """live: at once on a running server (and at every start); else at the next one."""
+    applies: Literal["live", "now", "start", "generation", "upload", "archive"]
+    """live: at once on a running server (and at every start); now: at once, by this app
+    itself; else at the next start, generation, upload or archive."""
     choices: list[dict[str, Any]] = field(default_factory=list)
     min: int | None = None
     max: int | None = None
@@ -152,6 +154,10 @@ FIELDS: list[FieldInfo] = [
     FieldInfo("auto_shutdown", "Stop when idle after (seconds)", "Stop the server after "
               "this long without a new location check; it shows as stopped (idle). 0: never.",
               "server", "number", "start", min=0, max=7 * 24 * 3600),
+    FieldInfo("auto_resume", "Start again by itself", "Start a running game's server again, "
+              "from its save, after a crash or a restart of the host. If it crashes three "
+              "times in a row it stays down until you start it. One that stopped when idle "
+              "stays stopped.", "server", "bool", "now"),
     FieldInfo("spoiler", "Spoiler log", "How much the spoiler log holds.", "generation",
               "choice", "generation",
               _choices((0, "None"), (1, "Item placements"), (2, "With the playthrough"),

@@ -15,6 +15,7 @@ from apsui.config import Settings, get_settings
 from apsui.db import make_engine, make_sessionmaker
 from apsui.generation import finish_generation
 from apsui.jobs import JobQueue
+from apsui.keeper import Keeper
 from apsui.player_uploads import UploadLimiter
 from apsui.recovery import recover
 from apsui.same_origin import SameOriginGuard
@@ -60,12 +61,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     log.exception("collecting worker jobs failed")
                 await asyncio.sleep(settings.job_poll_interval)
 
+        async def keep_hosted() -> None:
+            while True:
+                if not app.state.maintenance:
+                    try:
+                        await app.state.keeper.check(sessionmaker, settings)
+                    except Exception:
+                        log.exception("checking on the server failed")
+                await asyncio.sleep(settings.keeper_interval)
+
         collector = asyncio.create_task(collect_jobs())
+        keeper = asyncio.create_task(keep_hosted())
         app.state.slot_views = slot_views = SlotViews(settings)
         try:
             yield
         finally:
             collector.cancel()
+            keeper.cancel()
             await slot_views.close()
             engine.dispose()
 
@@ -75,6 +87,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.player_uploads = UploadLimiter()
     app.state.maintenance = False
     app.state.backup_run = backups.Run()
+    app.state.keeper = Keeper()
 
     @app.middleware("http")
     async def maintenance(
